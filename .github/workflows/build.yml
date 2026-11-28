@@ -35,6 +35,9 @@ jobs:
           open("apk/app/build.gradle", "w", encoding="utf-8").write(g)
           PY
 
+      - name: Translate UI to Persian
+        run: python3 translate_fa.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
