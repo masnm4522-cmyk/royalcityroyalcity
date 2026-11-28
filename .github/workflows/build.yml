@@ -41,6 +41,9 @@ jobs:
       - name: Fix nickname saving
         run: python3 fix_nick.py
 
+      - name: Add crash viewer
+        run: python3 add_crash_viewer.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
