@@ -14,22 +14,29 @@ jobs:
           cat RoyalCity_part_* > project.zip
           unzip -q project.zip
 
-      - name: Remove developer-only Windows tasks from app/build.gradle
+      - name: Patch project
         run: |
           python3 - <<'PY'
+          import glob
+          def strip(path, bad):
+              s = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+              out = [l for l in s.splitlines(True) if not any(b in l for b in bad)]
+              open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write("".join(out))
           p = "apk/app/build.gradle"
           s = open(p, encoding="utf-8").read()
-          i = s.index("task copyLibBrilliant")
-          open(p, "w", encoding="utf-8").write(s[:i])
+          open(p, "w", encoding="utf-8").write(s[:s.index("task copyLibBrilliant")])
+          for f in glob.glob("apk/app/src/**/*.java", recursive=True):
+              strip(f, ["com.splunk.mint", "Mint.initAndStartSession"])
+          strip("apk/build.gradle", ["mint.splunk.com"])
+          strip("apk/app/build.gradle", ["com.splunk.mint"])
           PY
-          tail -5 apk/app/build.gradle
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 11
 
-      - name: Install Android SDK / NDK / CMake
+      - name: Install Android SDK
         working-directory: apk
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
@@ -44,6 +51,5 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
-            
       - uses: actions/upload-artifact@v4
         with: { name: launcher-apk, path: "apk/app/build/outputs/apk/release/*.apk" }
