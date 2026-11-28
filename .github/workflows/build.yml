@@ -33,6 +33,11 @@ jobs:
           g = g.replace("com.hzy:libp7zip:1.7.0", "com.github.hzy3774:AndroidP7zip:v1.7.2")
           g = g.replace("com.eightbitlab:blurview:1.6.3", "com.github.Dimezis:BlurView:version-1.6.6")
           open("apk/app/build.gradle", "w", encoding="utf-8").write(g)
+          m = "apk/app/src/main/AndroidManifest.xml"
+          t = open(m, encoding="utf-8").read()
+          if "extractNativeLibs" not in t:
+              t = t.replace("<application", '<application android:extractNativeLibs="true"', 1)
+          open(m, "w", encoding="utf-8").write(t)
           PY
 
       - name: Translate UI to Persian
