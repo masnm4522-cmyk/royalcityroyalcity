@@ -29,6 +29,10 @@ jobs:
               strip(f, ["com.splunk.mint", "Mint.initAndStartSession"])
           strip("apk/build.gradle", ["mint.splunk.com"])
           strip("apk/app/build.gradle", ["com.splunk.mint"])
+          g = open("apk/app/build.gradle", encoding="utf-8").read()
+          g = g.replace("com.hzy:libp7zip:1.7.0", "com.github.hzy3774:AndroidP7zip:v1.7.2")
+          g = g.replace("com.eightbitlab:blurview:1.6.3", "com.github.Dimezis:BlurView:1.6.3")
+          open("apk/app/build.gradle", "w", encoding="utf-8").write(g)
           PY
 
       - uses: actions/setup-java@v4
