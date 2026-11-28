@@ -48,6 +48,12 @@ jobs:
           "$SDKM" "platforms;android-30" "build-tools;30.0.3" "ndk;16.1.4479499" "cmake;3.10.2.4988404"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      - name: Fix old NDK on new Ubuntu (needs libtinfo5)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libtinfo5 libncurses5 || true
+          "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
+
       - name: Build release APK
         working-directory: apk
         run: |
@@ -55,7 +61,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --console=plain > ../build.log 2>&1 || {
             echo "=============== ERROR SUMMARY ==============="
-            grep -n -A14 "What went wrong" ../build.log | head -40
+            grep -n -A40 "What went wrong" ../build.log | head -80
             echo "--------------- compiler errors ---------------"
             grep -n "error:" ../build.log | head -30
             exit 1
