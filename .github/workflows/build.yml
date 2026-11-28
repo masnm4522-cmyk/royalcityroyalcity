@@ -38,6 +38,9 @@ jobs:
       - name: Translate UI to Persian
         run: python3 translate_fa.py
 
+      - name: Fix nickname saving
+        run: python3 fix_nick.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
