@@ -53,7 +53,13 @@ jobs:
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --console=plain > ../build.log 2>&1 || {
+            echo "=============== ERROR SUMMARY ==============="
+            grep -n -A14 "What went wrong" ../build.log | head -40
+            echo "--------------- compiler errors ---------------"
+            grep -n "error:" ../build.log | head -30
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
         with: { name: launcher-apk, path: "apk/app/build/outputs/apk/release/*.apk" }
