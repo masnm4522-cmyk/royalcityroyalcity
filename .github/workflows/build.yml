@@ -68,6 +68,15 @@ jobs:
           sudo apt-get install -y libtinfo5 libncurses5 || true
           "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
 
+      - name: Set up signing key
+        run: |
+          {
+            echo "storeFile=$GITHUB_WORKSPACE/royalcity.jks"
+            echo "storePassword=dPR1UeTPVFZOp9bm"
+            echo "keyAlias=royalcity"
+            echo "keyPassword=dPR1UeTPVFZOp9bm"
+          } > apk/keystore.properties
+
       - name: Build release APK
         working-directory: apk
         run: |
