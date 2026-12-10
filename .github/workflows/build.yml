@@ -1,7 +1,9 @@
-name: Build launcher APK
+name: Build Royal City Launcher
 
 on:
-  workflow_dispatch:
+  workflow_dispatch:      # دکمه‌ی Run workflow توی تب Actions
+  push:
+    branches: [ main, master ]
 
 jobs:
   build:
@@ -9,86 +11,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Join parts and unzip
-        run: |
-          cat RoyalCity_part_* > project.zip
-          unzip -q project.zip
-
-      - name: Patch project
-        run: |
-          python3 - <<'PY'
-          import glob
-          def strip(path, bad):
-              s = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
-              out = [l for l in s.splitlines(True) if not any(b in l for b in bad)]
-              open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write("".join(out))
-          p = "apk/app/build.gradle"
-          s = open(p, encoding="utf-8").read()
-          open(p, "w", encoding="utf-8").write(s[:s.index("task copyLibBrilliant")])
-          for f in glob.glob("apk/app/src/**/*.java", recursive=True):
-              strip(f, ["com.splunk.mint", "Mint.initAndStartSession"])
-          strip("apk/build.gradle", ["mint.splunk.com"])
-          strip("apk/app/build.gradle", ["com.splunk.mint"])
-          g = open("apk/app/build.gradle", encoding="utf-8").read()
-          g = g.replace("com.hzy:libp7zip:1.7.0", "com.github.hzy3774:AndroidP7zip:v1.7.2")
-          g = g.replace("com.eightbitlab:blurview:1.6.3", "com.github.Dimezis:BlurView:version-1.6.6")
-          open("apk/app/build.gradle", "w", encoding="utf-8").write(g)
-          m = "apk/app/src/main/AndroidManifest.xml"
-          t = open(m, encoding="utf-8").read()
-          if "extractNativeLibs" not in t:
-              t = t.replace("<application", '<application android:extractNativeLibs="true"', 1)
-          open(m, "w", encoding="utf-8").write(t)
-          PY
-
-      - name: Translate UI to Persian
-        run: python3 translate_fa.py
-
-      - name: Fix nickname saving
-        run: python3 fix_nick.py
-
-      - name: Add crash viewer
-        run: python3 add_crash_viewer.py
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 11
+          java-version: '11'
 
-      - name: Install Android SDK
-        working-directory: apk
+      # پروژه gnustl و android-14 می‌خواد، پس NDK قدیمی r17c لازمه
+      - name: Download NDK r17c
         run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-30" "build-tools;30.0.3" "ndk;16.1.4479499" "cmake;3.10.2.4988404"
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          curl -fsSL -o ndk.zip https://dl.google.com/android/repository/android-ndk-r17c-linux-x86_64.zip
+          unzip -q ndk.zip -d "$HOME"
+          echo "NDK=$HOME/android-ndk-r17c" >> "$GITHUB_ENV"
 
-      - name: Fix old NDK on new Ubuntu (needs libtinfo5)
+      - name: Build native lib (libsampvoice.so)
         run: |
-          sudo apt-get update -y
-          sudo apt-get install -y libtinfo5 libncurses5 || true
-          "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
+          "$NDK/ndk-build" \
+            NDK_PROJECT_PATH="$PWD/jni/jni" \
+            APP_BUILD_SCRIPT="$PWD/jni/jni/Android.mk" \
+            NDK_APPLICATION_MK="$PWD/jni/jni/Application.mk" \
+            NDK_DEBUG=0 -j"$(nproc)"
+          cp jni/jni/libs/armeabi-v7a/libsampvoice.so \
+             data/app/src/main/jniLibs/armeabi-v7a/libsampvoice.so
+          ls -l data/app/src/main/jniLibs/armeabi-v7a/
 
-      - name: Set up signing key
+      - name: Prepare Android SDK
         run: |
-          {
-            echo "storeFile=$GITHUB_WORKSPACE/royalcity.jks"
-            echo "storePassword=dPR1UeTPVFZOp9bm"
-            echo "keyAlias=royalcity"
-            echo "keyPassword=dPR1UeTPVFZOp9bm"
-          } > apk/keystore.properties
+          rm -f data/local.properties
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-30" "build-tools;30.0.1"
 
-      - name: Build release APK
-        working-directory: apk
+      - name: Build APK (debug-signed)
+        working-directory: data
         run: |
-          sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --console=plain > ../build.log 2>&1 || {
-            echo "=============== ERROR SUMMARY ==============="
-            grep -n -A40 "What went wrong" ../build.log | head -80
-            echo "--------------- compiler errors ---------------"
-            grep -n "error:" ../build.log | head -30
-            exit 1
-          }
+          ./gradlew assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
-        with: { name: launcher-apk, path: "apk/app/build/outputs/apk/release/*.apk" }
+        with:
+          name: RoyalCity-Launcher-APK
+          path: data/app/build/outputs/apk/debug/*.apk
