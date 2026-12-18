@@ -40,3 +40,24 @@ for name in ("handler", "handler1", "handler2", "handler3"):
     total += 1
 wr(p, s)
 print("crash handlers reordered:", total)
+
+# ---------- 3) vehicle pool: 110 -> 255 (max possible with a 1-byte immediate) ----------
+# libGTASA's vehicle pool holds only 110 vehicles. This server streams 150-290 vehicles around the spawn,
+# CPool::New() returns NULL when the pool is full and CEntity::CEntity() then writes to NULL+0x14
+# (crash_log: SIGSEGV fault 0x14, libGTASA+0x3AB970, caller libGTASA+0x390D61).
+p = ROOT + "/game/patches.cpp"
+s = rd(p)
+marker = "// Object pool (old: 350, new: 2992)"
+assert s.count(marker) == 1, "object pool marker not found"
+nl = "\r\n" if "\r\n" in s else "\n"
+veh = (
+    "// Vehicle pool (old: 110, new: 255)\n"
+    "\tWriteMemory(g_libGTASA + 0x3AF324, (uintptr_t)\"\\x41\\xF6\\xD8\\x50\\xC0\\xF2\\x0A\\x00\", 8); // MOVW R0, #0x1DD8 | MOVT R0, #0xA (255 * 0xA28)\n"
+    "\tWriteMemory(g_libGTASA + 0x3AF332, (uintptr_t)\"\\xFF\\x20\", 2); // MOVS R0, #0xFF\n"
+    "\tWriteMemory(g_libGTASA + 0x3AF338, (uintptr_t)\"\\xFF\\x22\", 2); // MOVS R2, #0xFF\n"
+    "\tWriteMemory(g_libGTASA + 0x3AF364, (uintptr_t)\"\\xFF\\x2B\", 2); // CMP  R3, #0xFF\n"
+    "\n\t"
+).replace("\n", nl)
+s = s.replace(marker, veh + marker, 1)
+wr(p, s)
+print("vehicle pool 110 -> 255: OK")
