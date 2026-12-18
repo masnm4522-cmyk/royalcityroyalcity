@@ -82,12 +82,19 @@ jobs:
           test -d santrope-tea-gtasa || { echo "santrope-tea-gtasa folder missing inside jni_src.zip"; exit 1; }
           # Windows is case-insensitive, Linux is not: Android.mk says vendor/RakNet, folder is vendor/raknet
           [ -e jni/vendor/RakNet ] || ln -s raknet jni/vendor/RakNet
+          # Fix: "'stream.h' file not found" -> add the jni/ folder itself to the include path
+          sed -i 's/\r$//' jni/Android.mk jni/Application.mk
+          sed -i 's|^LOCAL_C_INCLUDES += \$(wildcard \$(LOCAL_PATH)/vendor/)|&\nLOCAL_C_INCLUDES += $(LOCAL_PATH)|' jni/Android.mk
+          grep -q 'LOCAL_C_INCLUDES += $(LOCAL_PATH)$' jni/Android.mk || { echo 'Android.mk include patch FAILED'; exit 1; }
           cd ../..
           NDKB="$ANDROID_HOME/ndk/16.1.4479499/ndk-build"
-          "$NDKB" -C native/libs -j4 > native_build.log 2>&1 || {
-            echo "=============== NATIVE BUILD ERRORS ==============="
-            grep -n "error\|Error\|undefined reference\|No such file" native_build.log | head -60
-            tail -30 native_build.log
+          "$NDKB" -C native/libs -j4 -k > native_build.log 2>&1 || {
+            echo "=============== NATIVE BUILD ERRORS (all files) ==============="
+            grep -E "error:|fatal error|undefined reference|No such file" native_build.log | sed -E 's|^.*native/libs/||' | sort | uniq -c | sort -rn | head -80
+            echo "--------------- failed objects ---------------"
+            grep -E "\*\*\* \[.*\] Error" native_build.log | head -40
+            echo "--------------- last lines ---------------"
+            tail -15 native_build.log
             exit 1
           }
           SO=$(find native -name libsamp.so | head -1)
@@ -116,6 +123,10 @@ jobs:
             grep -n "error:" ../build.log | head -30
             exit 1
           }
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: build-logs, path: "*.log" }
 
       - uses: actions/upload-artifact@v4
         with: { name: launcher-apk, path: "apk/app/build/outputs/apk/release/*.apk" }
