@@ -1,4 +1,4 @@
-name: Build RoyalCity launcher APK
+name: Build launcher APK
 
 on:
   workflow_dispatch:
@@ -9,40 +9,89 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Join parts and unzip
+        run: |
+          cat RoyalCity_part_* > project.zip
+          unzip -q project.zip
+
+      - name: Patch project
+        run: |
+          python3 - <<'PY'
+          import glob
+          def strip(path, bad):
+              s = open(path, encoding="utf-8", errors="surrogateescape", newline="").read()
+              out = [l for l in s.splitlines(True) if not any(b in l for b in bad)]
+              open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write("".join(out))
+          p = "apk/app/build.gradle"
+          s = open(p, encoding="utf-8").read()
+          open(p, "w", encoding="utf-8").write(s[:s.index("task copyLibBrilliant")])
+          for f in glob.glob("apk/app/src/**/*.java", recursive=True):
+              strip(f, ["com.splunk.mint", "Mint.initAndStartSession"])
+          strip("apk/build.gradle", ["mint.splunk.com"])
+          strip("apk/app/build.gradle", ["com.splunk.mint"])
+          g = open("apk/app/build.gradle", encoding="utf-8").read()
+          g = g.replace("com.hzy:libp7zip:1.7.0", "com.github.hzy3774:AndroidP7zip:v1.7.2")
+          g = g.replace("com.eightbitlab:blurview:1.6.3", "com.github.Dimezis:BlurView:version-1.6.6")
+          open("apk/app/build.gradle", "w", encoding="utf-8").write(g)
+          m = "apk/app/src/main/AndroidManifest.xml"
+          t = open(m, encoding="utf-8").read()
+          if "extractNativeLibs" not in t:
+              t = t.replace("<application", '<application android:extractNativeLibs="true"', 1)
+          open(m, "w", encoding="utf-8").write(t)
+          PY
+
+      - name: Translate UI to Persian
+        run: python3 translate_fa.py
+
+      - name: Fix nickname saving
+        run: python3 fix_nick.py
+
+      - name: Add crash viewer
+        run: python3 add_crash_viewer.py
+
+      - name: Fix server IP (join Royal City directly)
+        run: python3 fix_ip.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 11
 
-      - name: Join parts and unzip source
-        run: |
-          cat RoyalCity_part_00 RoyalCity_part_01 RoyalCity_part_02 RoyalCity_part_03 > RoyalCity.zip
-          unzip -q RoyalCity.zip
-          ls apk
-
-      - name: Apply patches
-        run: |
-          python3 translate_fa.py
-          python3 fix_nick.py
-          python3 add_crash_viewer.py
-          python3 fix_ip.py
-          python3 fix_gradle.py
-
-      - name: Install Android SDK / NDK / CMake
+      - name: Install Android SDK
+        working-directory: apk
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-30" "build-tools;30.0.3" "ndk;16.1.4479499" "cmake;3.10.2.4988404"
-          echo "sdk.dir=$ANDROID_HOME" > apk/local.properties
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Fix old NDK on new Ubuntu (needs libtinfo5)
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libtinfo5 libncurses5 || true
+          "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
+
+      - name: Set up signing key
+        run: |
+          {
+            echo "storeFile=$GITHUB_WORKSPACE/royalcity.jks"
+            echo "storePassword=dPR1UeTPVFZOp9bm"
+            echo "keyAlias=royalcity"
+            echo "keyPassword=dPR1UeTPVFZOp9bm"
+          } > apk/keystore.properties
 
       - name: Build release APK
         working-directory: apk
         run: |
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --console=plain > ../build.log 2>&1 || {
+            echo "=============== ERROR SUMMARY ==============="
+            grep -n -A40 "What went wrong" ../build.log | head -80
+            echo "--------------- compiler errors ---------------"
+            grep -n "error:" ../build.log | head -30
+            exit 1
+          }
 
       - uses: actions/upload-artifact@v4
-        with:
-          name: launcher-apk
-          path: apk/app/build/outputs/apk/release/*.apk
+        with: { name: launcher-apk, path: "apk/app/build/outputs/apk/release/*.apk" }
