@@ -52,6 +52,9 @@ jobs:
       - name: Fix server IP (join Royal City directly)
         run: python3 fix_ip.py
 
+      - name: Ask for microphone permission before the game starts
+        run: python3 fix_mic.py
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -89,6 +92,8 @@ jobs:
           # Fix: CSound*.cpp / CSoundManager*.cpp are unused leftovers (not in samp.vcxproj, nobody includes them)
           # and don't compile. Android.mk picks up every *.cpp, so remove them before building.
           rm -f jni/CSound.cpp jni/CSound.hpp jni/CSoundManager.cpp jni/CSoundManager.hpp
+          # Fix: voice-chat null pointer when the mic is not allowed + write crash log before the system handler kills the app
+          python3 "$GITHUB_WORKSPACE/fix_native.py" jni
           cd ../..
           NDKB="$ANDROID_HOME/ndk/16.1.4479499/ndk-build"
           "$NDKB" -C native/libs -j4 -k > native_build.log 2>&1 || {
