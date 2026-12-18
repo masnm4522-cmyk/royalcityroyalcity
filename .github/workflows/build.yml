@@ -71,6 +71,30 @@ jobs:
           sudo apt-get install -y libtinfo5 libncurses5 || true
           "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
 
+      - name: Build libsamp.so from source (no server select panel)
+        run: |
+          test -f jni_src.zip || { echo "jni_src.zip not found in repo"; exit 1; }
+          rm -rf native && mkdir -p native/libs
+          unzip -q jni_src.zip -d native/libs || true
+          cd native/libs
+          ls
+          test -d jni || { echo "jni folder missing inside jni_src.zip"; exit 1; }
+          test -d santrope-tea-gtasa || { echo "santrope-tea-gtasa folder missing inside jni_src.zip"; exit 1; }
+          # Windows is case-insensitive, Linux is not: Android.mk says vendor/RakNet, folder is vendor/raknet
+          [ -e jni/vendor/RakNet ] || ln -s raknet jni/vendor/RakNet
+          cd ../..
+          NDKB="$ANDROID_HOME/ndk/16.1.4479499/ndk-build"
+          "$NDKB" -C native/libs -j4 > native_build.log 2>&1 || {
+            echo "=============== NATIVE BUILD ERRORS ==============="
+            grep -n "error\|Error\|undefined reference\|No such file" native_build.log | head -60
+            tail -30 native_build.log
+            exit 1
+          }
+          SO=$(find native -name libsamp.so | head -1)
+          echo "Built: $SO"
+          test -n "$SO"
+          cp "$SO" apk/app/src/main/jniLibs/armeabi-v7a/libsamp.so
+
       - name: Set up signing key
         run: |
           {
