@@ -26,6 +26,7 @@ jobs:
           python3 fix_nick.py
           python3 add_crash_viewer.py
           python3 fix_ip.py
+          python3 fix_gradle.py
 
       - name: Install Android SDK / NDK / CMake
         run: |
