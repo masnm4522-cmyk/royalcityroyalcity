@@ -86,6 +86,9 @@ jobs:
           sed -i 's/\r$//' jni/Android.mk jni/Application.mk
           sed -i 's|^LOCAL_C_INCLUDES += \$(wildcard \$(LOCAL_PATH)/vendor/)|&\nLOCAL_C_INCLUDES += $(LOCAL_PATH)|' jni/Android.mk
           grep -q 'LOCAL_C_INCLUDES += $(LOCAL_PATH)$' jni/Android.mk || { echo 'Android.mk include patch FAILED'; exit 1; }
+          # Fix: CSound*.cpp / CSoundManager*.cpp are unused leftovers (not in samp.vcxproj, nobody includes them)
+          # and don't compile. Android.mk picks up every *.cpp, so remove them before building.
+          rm -f jni/CSound.cpp jni/CSound.hpp jni/CSoundManager.cpp jni/CSoundManager.hpp
           cd ../..
           NDKB="$ANDROID_HOME/ndk/16.1.4479499/ndk-build"
           "$NDKB" -C native/libs -j4 -k > native_build.log 2>&1 || {
