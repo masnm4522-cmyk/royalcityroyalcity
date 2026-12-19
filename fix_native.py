@@ -113,39 +113,77 @@ s = s[:st] + body + s[en:]
 wr(p, s)
 print("vehicle params: 255 (unset) no longer locks doors: OK")
 
-# ---------- 6) side panel: F / 2 / H buttons (+ make key presses actually reach the server) ----------
+# ---------- 6) side panel: Tab first + arrow only; everything else appears when the arrow is pressed ----------
+# Always visible:  [Tab] [>>]      After pressing the arrow:  [Alt] [F] [2] [H] [Y] [N] (+ G / L.Ctrl near a vehicle)
 # F = KEY_SECONDARY_ATTACK (Enter/F), 2 = KEY_SUBMISSION (engine key), H = KEY_CTRL_BACK. Same keys as PC SA-MP.
-# Tab = opens the scoreboard (player list + count); tap outside it to close (existing scoreboard behaviour).
+# Tab opens the scoreboard (player list + count); tap outside it to close (existing scoreboard behaviour).
+p = ROOT + "/scoreboard.cpp"
+s = rd(p)
+crlf = "\r\n" in s
+s = s.replace("\r\n", "\n")
+anchor = "void CScoreBoard::Toggle()"
+assert s.count(anchor) == 1, "CScoreBoard::Toggle not found"
+s = s.replace(anchor, "uint32_t g_dwScoreBoardClosedTick = 0;\n\n" + anchor, 1)
+old = "    else\n    {\n        // Unfreeze player"
+assert s.count(old) == 1, "scoreboard close branch not found"
+s = s.replace(old, "    else\n    {\n        g_dwScoreBoardClosedTick = GetTickCount();\n        // Unfreeze player", 1)
+wr(p, s.replace("\n", "\r\n") if crlf else s)
+
 p = ROOT + "/gui/gui.cpp"
 s = rd(p)
-nl = "\r\n" if "\r\n" in s else "\n"
+crlf = "\r\n" in s
+s = s.replace("\r\n", "\n")
+old = "extern CScoreBoard* pScoreBoard;"
+assert s.count(old) == 1, "extern pScoreBoard not found once"
+s = s.replace(old, old + "\nextern uint32_t g_dwScoreBoardClosedTick;", 1)
 
-# 6a) take H out of the hidden ">>" section (it becomes always visible)
-h_re = re.compile(r'[ \t]*ImGui::SameLine\(\);\s*\r?\n[ \t]*if \(ImGui::Button\("H", vecButSize\)\)\s*\r?\n[ \t]*LocalPlayerKeys\.bKeys\[ePadKeys::KEY_CTRL_BACK\] = true;[ \t]*\r?\n')
-assert len(h_re.findall(s)) == 1, "H button block not found once"
-s = h_re.sub("", s, count=1)
+a0 = s.index('if (ImGui::Button(m_bKeysStatus ? "<<" : ">>", vecButSize))')
+b0 = s.index("ImGui::End();", a0)
+orig = s[a0:b0]
+alt_start = orig.index('if (ImGui::Button("Alt", vecButSize))')
+veh_start = orig.index("CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();")
+veh_end = orig.index("if (m_bKeysStatus)", veh_start)
+alt_raw = orig[alt_start:veh_start]
+alt = alt_raw[:alt_raw.rindex("ImGui::SameLine();")].rstrip()
+veh = orig[veh_start:veh_end].rstrip()
+assert "HandlePassengerEntryEx" in veh and "KEY_WALK" in alt
 
-# 6b) add F, 2, H right after the Alt button, before the contextual G / L.Ctrl buttons
-anchor_re = re.compile(r'([ \t]*)CVehiclePool\* pVehiclePool = pNetGame->GetVehiclePool\(\);\s*\r?\n[ \t]*if \(pVehiclePool\)\s*\r?\n[ \t]*\{\s*\r?\n[ \t]*VEHICLEID ClosetVehicleID')
-m = anchor_re.search(s)
-assert m and len(anchor_re.findall(s)) == 1, "G/L.Ctrl anchor not found once"
-ind = m.group(1)
-new_btn = (
-    ind + 'if (pScoreBoard && !pScoreBoard->m_bToggle)\n'
-    + ind + '{\n'
-    + ind + '\tif (ImGui::Button("Tab", vecButSize) && pNetGame->GetPlayerPool() && pNetGame->GetPlayerPool()->GetLocalPlayer())\n'
-    + ind + '\t\tpScoreBoard->Toggle();\n'
-    + ind + '\tImGui::SameLine();\n'
-    + ind + '}\n'
-    + ind + 'if (ImGui::Button("F", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SECONDARY_ATTACK] = true;\n'
-    + ind + 'ImGui::SameLine();\n'
-    + ind + 'if (ImGui::Button("2", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SUBMISSION] = true;\n'
-    + ind + 'ImGui::SameLine();\n'
-    + ind + 'if (ImGui::Button("H", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK] = true;\n'
-    + ind + 'ImGui::SameLine();\n'
-).replace("\n", nl)
-s = s[:m.start()] + new_btn + s[m.start():]
-wr(p, s)
+block = (
+    '// Tab is always first, the arrow second; everything else only after the arrow is pressed\n'
+    '\t\tif (ImGui::Button("Tab", vecButSize))\n'
+    '\t\t{\n'
+    '\t\t\tif (pScoreBoard && !pScoreBoard->m_bToggle && GetTickCount() - g_dwScoreBoardClosedTick > 500 &&\n'
+    '\t\t\t\tpNetGame->GetPlayerPool() && pNetGame->GetPlayerPool()->GetLocalPlayer())\n'
+    '\t\t\t\tpScoreBoard->Toggle();\n'
+    '\t\t}\n'
+    '\n'
+    '\t\tImGui::SameLine();\n'
+    '\t\tif (ImGui::Button(m_bKeysStatus ? "<<" : ">>", vecButSize))\n'
+    '\t\t\tm_bKeysStatus = !m_bKeysStatus;\n'
+    '\n'
+    '\t\tif (m_bKeysStatus)\n'
+    '\t\t{\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\t' + alt + '\n'
+    '\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\tif (ImGui::Button("F", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SECONDARY_ATTACK] = true;\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\tif (ImGui::Button("2", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SUBMISSION] = true;\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\tif (ImGui::Button("H", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK] = true;\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\tif (ImGui::Button("Y", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_YES] = true;\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\tif (ImGui::Button("N", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_NO] = true;\n'
+    '\n'
+    '\t\t\tImGui::SameLine();\n'
+    '\t\t\t' + veh + '\n'
+    '\t\t}\n'
+    '\t\t'
+)
+s = s[:a0] + block + s[b0:]
+wr(p, s.replace("\n", "\r\n") if crlf else s)
 
 # 6c) on foot: send immediately when F / 2 / H / Y / N / Alt were pressed,
 #     and make SendOnKeyFullSyncData() really send (it only consumed the key and sent nothing)
@@ -159,3 +197,28 @@ assert len(fn_re.findall(s)) == 1, "SendOnKeyFullSyncData not found once"
 s = fn_re.sub("void CLocalPlayer::SendOnKeyFullSyncData()" + nl + "{" + nl + "\tSendOnFootFullSyncData();" + nl + "}", s, count=1)
 wr(p, s)
 print("side panel F / 2 / H + key sending fix: OK")
+
+
+# ---------- 7) CFont::PrintString(NULL) ----------
+# crash_log_a953f3.log: SIGSEGV fault 0x0 at libGTASA+0x5353BA = CFont::PrintString(x, y, NULL), called from libsamp's own
+# CFont__PrintString_hook. The HUD prints a vehicle name / label whose text is NULL (GXT table missing) the moment you
+# get on a vehicle -> the game closes. Skip NULL strings, and never let CText::Get hand out NULL.
+p = ROOT + "/game/hooks.cpp"
+s = rd(p)
+crlf = "\r\n" in s
+s = s.replace("\r\n", "\n")
+old = "void CFont__PrintString_hook(float x, float y, uint16_t* text)\n{\n"
+assert s.count(old) == 1, "PrintString hook not found once"
+s = s.replace(old, old + "\tif (!text) return;\n", 1)
+old = "\treturn CText_Get(thiz, text);\n}"
+assert s.count(old) == 1, "CText_Get hook return not found once"
+s = s.replace(old,
+    "\tuint16_t* pRes = CText_Get(thiz, text);\n"
+    "\tif (!pRes)\n"
+    "\t{\n"
+    "\t\tstatic uint16_t s_gxtEmpty[4] = { 0, 0, 0, 0 };\n"
+    "\t\treturn s_gxtEmpty;\n"
+    "\t}\n"
+    "\treturn pRes;\n}", 1)
+wr(p, s.replace("\n", "\r\n") if crlf else s)
+print("PrintString/CText::Get NULL guards: OK")
