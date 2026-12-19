@@ -61,3 +61,101 @@ veh = (
 s = s.replace(marker, veh + marker, 1)
 wr(p, s)
 print("vehicle pool 110 -> 255: OK")
+
+# ---------- 4) null-safe text measuring ----------
+# crash_log_1.log: SIGSEGV fault 0x0 at libGTASA+0x53319A = CFont::GetNextSpace(NULL), called from
+# CFont::GetStringWidth (libGTASA+0x5340B9). Some HUD/text code hands the font a NULL string.
+# Hook both so a NULL string measures as empty instead of killing the game.
+p = ROOT + "/game/hooks.cpp"
+s = rd(p)
+nl = "\r\n" if "\r\n" in s else "\n"
+marker = "void MainMenu_OnStartSAMP()"
+assert s.count(marker) == 1, "MainMenu_OnStartSAMP not found"
+defs = (
+    "float (*CFont_GetStringWidth)(uint16_t*, uint8_t, uint8_t, uint8_t);\n"
+    "float CFont_GetStringWidth_hook(uint16_t* str, uint8_t a, uint8_t b, uint8_t c)\n"
+    "{\n"
+    "\tif(!str) return 0.0f;\n"
+    "\treturn CFont_GetStringWidth(str, a, b, c);\n"
+    "}\n\n"
+    "uint16_t* (*CFont_GetNextSpace)(uint16_t*);\n"
+    "uint16_t* CFont_GetNextSpace_hook(uint16_t* str)\n"
+    "{\n"
+    "\tif(!str) return str;\n"
+    "\treturn CFont_GetNextSpace(str);\n"
+    "}\n\n"
+).replace("\n", nl)
+s = s.replace(marker, defs + marker, 1)
+anchor = "SetUpHook(g_libGTASA+0x4D3864, (uintptr_t)CText_Get_hook, (uintptr_t*)&CText_Get);"
+assert s.count(anchor) == 1, "CText_Get SetUpHook not found"
+hooks = (anchor + "\n"
+    "\tSetUpHook(g_libGTASA+0x5340A4, (uintptr_t)CFont_GetStringWidth_hook, (uintptr_t*)&CFont_GetStringWidth);\n"
+    "\tSetUpHook(g_libGTASA+0x533184, (uintptr_t)CFont_GetNextSpace_hook, (uintptr_t*)&CFont_GetNextSpace);").replace("\n", nl)
+s = s.replace(anchor, hooks, 1)
+wr(p, s)
+print("null-safe CFont hooks: OK")
+
+# ---------- 5) "doors: 255" must NOT lock the vehicle ----------
+# SA-MP sends 255 (= -1, UNSET) for every param the script never set. CVehicle::SetDoorState() treated any
+# non-zero value as "locked", so on this client every vehicle was locked (hooks.cpp: m_bDoorsLocked -> can't enter).
+# Real SA-MP: 0 = unlocked, 1 = locked, -1/255 = leave unchanged. Same for lights/engine.
+p = ROOT + "/net/scriptrpc.cpp"
+s = rd(p)
+st = s.index("void ScrVehicleParamsEx(RPCParameters* rpcParams)")
+en = s.index("void ScrHaveSomeMoney", st)
+body = s[st:en]
+for call, var in (("SetDoorState(doors);", "doors"), ("SetEngineState(engine);", "engine"), ("SetLightsState(lights);", "lights")):
+    assert body.count(call) == 1, call + " not found once"
+    line_re = re.compile(r'([ \t]*)(pNetGame->GetVehiclePool\(\)->GetAt\(VehicleId\)->' + re.escape(call) + ')')
+    assert line_re.search(body), call
+    body = line_re.sub(lambda m: m.group(1) + "if (" + var + " <= 1) " + m.group(2), body, count=1)
+s = s[:st] + body + s[en:]
+wr(p, s)
+print("vehicle params: 255 (unset) no longer locks doors: OK")
+
+# ---------- 6) side panel: F / 2 / H buttons (+ make key presses actually reach the server) ----------
+# F = KEY_SECONDARY_ATTACK (Enter/F), 2 = KEY_SUBMISSION (engine key), H = KEY_CTRL_BACK. Same keys as PC SA-MP.
+# Tab = opens the scoreboard (player list + count); tap outside it to close (existing scoreboard behaviour).
+p = ROOT + "/gui/gui.cpp"
+s = rd(p)
+nl = "\r\n" if "\r\n" in s else "\n"
+
+# 6a) take H out of the hidden ">>" section (it becomes always visible)
+h_re = re.compile(r'[ \t]*ImGui::SameLine\(\);\s*\r?\n[ \t]*if \(ImGui::Button\("H", vecButSize\)\)\s*\r?\n[ \t]*LocalPlayerKeys\.bKeys\[ePadKeys::KEY_CTRL_BACK\] = true;[ \t]*\r?\n')
+assert len(h_re.findall(s)) == 1, "H button block not found once"
+s = h_re.sub("", s, count=1)
+
+# 6b) add F, 2, H right after the Alt button, before the contextual G / L.Ctrl buttons
+anchor_re = re.compile(r'([ \t]*)CVehiclePool\* pVehiclePool = pNetGame->GetVehiclePool\(\);\s*\r?\n[ \t]*if \(pVehiclePool\)\s*\r?\n[ \t]*\{\s*\r?\n[ \t]*VEHICLEID ClosetVehicleID')
+m = anchor_re.search(s)
+assert m and len(anchor_re.findall(s)) == 1, "G/L.Ctrl anchor not found once"
+ind = m.group(1)
+new_btn = (
+    ind + 'if (pScoreBoard && !pScoreBoard->m_bToggle)\n'
+    + ind + '{\n'
+    + ind + '\tif (ImGui::Button("Tab", vecButSize) && pNetGame->GetPlayerPool() && pNetGame->GetPlayerPool()->GetLocalPlayer())\n'
+    + ind + '\t\tpScoreBoard->Toggle();\n'
+    + ind + '\tImGui::SameLine();\n'
+    + ind + '}\n'
+    + ind + 'if (ImGui::Button("F", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SECONDARY_ATTACK] = true;\n'
+    + ind + 'ImGui::SameLine();\n'
+    + ind + 'if (ImGui::Button("2", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_SUBMISSION] = true;\n'
+    + ind + 'ImGui::SameLine();\n'
+    + ind + 'if (ImGui::Button("H", vecButSize)) LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK] = true;\n'
+    + ind + 'ImGui::SameLine();\n'
+).replace("\n", nl)
+s = s[:m.start()] + new_btn + s[m.start():]
+wr(p, s)
+
+# 6c) on foot: send immediately when F / 2 / H / Y / N / Alt were pressed,
+#     and make SendOnKeyFullSyncData() really send (it only consumed the key and sent nothing)
+p = ROOT + "/net/localplayer.cpp"
+s = rd(p)
+old = "LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK])"
+assert s.count(old) == 1, "immediate-send condition not found once"
+s = s.replace(old, "LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK] || LocalPlayerKeys.bKeys[ePadKeys::KEY_SECONDARY_ATTACK] || LocalPlayerKeys.bKeys[ePadKeys::KEY_SUBMISSION])", 1)
+fn_re = re.compile(r'void CLocalPlayer::SendOnKeyFullSyncData\(\)\s*\{.*?\r?\n\}', re.S)
+assert len(fn_re.findall(s)) == 1, "SendOnKeyFullSyncData not found once"
+s = fn_re.sub("void CLocalPlayer::SendOnKeyFullSyncData()" + nl + "{" + nl + "\tSendOnFootFullSyncData();" + nl + "}", s, count=1)
+wr(p, s)
+print("side panel F / 2 / H + key sending fix: OK")
