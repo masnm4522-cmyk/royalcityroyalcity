@@ -222,3 +222,127 @@ s = s.replace(old,
     "\treturn pRes;\n}", 1)
 wr(p, s.replace("\n", "\r\n") if crlf else s)
 print("PrintString/CText::Get NULL guards: OK")
+
+# ---------- 8) IKChain_c::Update on a broken chain ----------
+# crash_log_5edd07.log: SIGSEGV fault 0x0 at libGTASA+0x462888 = IKChain_c::Update(float): `ldr r0, [entries + (count-1)*4]`
+# with entries == NULL (count == 1). An inverse-kinematics chain (look-at / arm IK of a ped) that was never fully set up or
+# was freed is still being updated, here right after getting into somebody else's car. Skip such chains.
+p = ROOT + "/game/hooks.cpp"
+s = rd(p)
+crlf = "\r\n" in s
+s = s.replace("\r\n", "\n")
+marker = "void MainMenu_OnStartSAMP()"
+assert s.count(marker) == 1, "MainMenu_OnStartSAMP not found"
+defs = (
+    "void (*IKChain_Update)(uintptr_t thiz, float dt);\n"
+    "void IKChain_Update_hook(uintptr_t thiz, float dt)\n"
+    "{\n"
+    "\tif (!thiz) return;\n"
+    "\tif (*(uintptr_t*)(thiz + 0x8) == 0) return;   // no ped / anim data\n"
+    "\tif (*(uintptr_t*)(thiz + 0x10) == 0) return;  // entries array is NULL (this crash)\n"
+    "\tif (*(int*)(thiz + 0xC) <= 0) return;         // no entries\n"
+    "\tIKChain_Update(thiz, dt);\n"
+    "}\n\n"
+)
+s = s.replace(marker, defs + marker, 1)
+anchor = "SetUpHook(g_libGTASA+0x533184, (uintptr_t)CFont_GetNextSpace_hook, (uintptr_t*)&CFont_GetNextSpace);"
+assert s.count(anchor) == 1, "GetNextSpace hook line not found (patch 4 must run first)"
+s = s.replace(anchor, anchor + "\n\tSetUpHook(g_libGTASA+0x462858, (uintptr_t)IKChain_Update_hook, (uintptr_t*)&IKChain_Update);", 1)
+wr(p, s.replace("\n", "\r\n") if crlf else s)
+print("IKChain_c::Update guard: OK")
+
+# ---------- 9) voice: auto-detect the voice-server port ----------
+# The client only tried (game port + 2). Now it tries ~40 ports around the game port at the same time
+# (one ENet host, many peers), keeps the first one that answers and reuses it for reconnects.
+p = ROOT + "/voice/CENetClient.cpp"
+s = rd(p)
+crlf = "\r\n" in s
+s = s.replace("\r\n", "\n")
+old = "\t\t10 /* only allow 1 outgoing connection */,"
+assert s.count(old) == 1, "enet_host_create peer count not found"
+s = s.replace(old, "\t\t48 /* peers: voice port auto-detect tries many ports at once */,", 1)
+fn_re = re.compile(r'bool CENetClient::Connect\(const char\* szHost, enet_uint16 port, uint32_t playerId\)\s*\{.*?\n\}', re.S)
+assert len(fn_re.findall(s)) == 1, "CENetClient::Connect not found once"
+new_fn = r'''static int g_iVoiceGoodPort = 0;   // port that answered last time
+static int g_iVoiceFailCount = 0;
+
+bool CENetClient::Connect(const char* szHost, enet_uint16 port, uint32_t playerId)
+{
+	m_bConnected = false;
+	m_LastError = E_OK;
+	ENetEvent event;
+
+	ENetAddress base;
+	enet_address_set_host(&base, szHost);
+
+	// candidate ports: last working one, the default (game port + 2), then a range around the game port
+	enet_uint16 cand[48];
+	ENetPeer* peers[48];
+	int n = 0;
+	auto addPort = [&](int p) {
+		if (p <= 0 || p > 65535 || n >= 48) return;
+		for (int i = 0; i < n; i++) if (cand[i] == p) return;
+		cand[n++] = (enet_uint16)p;
+	};
+	if (g_iVoiceGoodPort) addPort(g_iVoiceGoodPort);
+	addPort(port);
+	if (!g_iVoiceGoodPort && g_iVoiceFailCount < 5)
+	{
+		int game = (int)port - 2;
+		for (int d = 1; d <= 30; d++) addPort(game + d);
+		for (int d = 1; d <= 10; d++) addPort(game - d);
+	}
+
+	for (int i = 0; i < n; i++)
+	{
+		ENetAddress address = base;
+		address.port = cand[i];
+		peers[i] = enet_host_connect(m_pClient, &address, 255, playerId);
+	}
+
+	/* Wait up to 5 seconds for any of the attempts to succeed. */
+	ENetPeer* pConnected = nullptr;
+	for (int t = 0; t < 100 && !pConnected; t++)
+	{
+		while (enet_host_service(m_pClient, &event, 50) > 0)
+		{
+			if (event.type == ENET_EVENT_TYPE_CONNECT)
+			{
+				pConnected = event.peer;
+				break;
+			}
+			if (event.type == ENET_EVENT_TYPE_RECEIVE)
+			{
+				enet_packet_destroy(event.packet);
+			}
+		}
+	}
+
+	for (int i = 0; i < n; i++)
+	{
+		if (peers[i] && peers[i] != pConnected)
+		{
+			enet_peer_reset(peers[i]);
+		}
+	}
+
+	if (pConnected)
+	{
+		m_pPeer = pConnected;
+		m_bConnected = true;
+		g_iVoiceGoodPort = (int)pConnected->address.port;
+		g_iVoiceFailCount = 0;
+		Log("Voice server found on port %d", g_iVoiceGoodPort);
+		enet_host_flush(m_pClient);
+		return true;
+	}
+
+	g_iVoiceFailCount++;
+	Log("Could not connect to voice-server");
+	m_pPeer = nullptr;
+	m_bConnected = false;
+	return false;
+}'''
+s = fn_re.sub(lambda m: new_fn, s, count=1)
+wr(p, s.replace("\n", "\r\n") if crlf else s)
+print("voice port auto-detect: OK")
