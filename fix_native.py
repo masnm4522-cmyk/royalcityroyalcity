@@ -346,3 +346,11 @@ bool CENetClient::Connect(const char* szHost, enet_uint16 port, uint32_t playerI
 s = fn_re.sub(lambda m: new_fn, s, count=1)
 wr(p, s.replace("\n", "\r\n") if crlf else s)
 print("voice port auto-detect: OK")
+
+# ---------- 10) voice server port: 8888 ----------
+p = ROOT + "/net/netrpc.cpp"
+s = rd(p)
+old = "pVoice->Connect(pNetGame->m_szHostOrIp, pNetGame->m_iPort + 2);"
+assert s.count(old) == 1, "voice Connect line not found once"
+wr(p, s.replace(old, "pVoice->Connect(pNetGame->m_szHostOrIp, 8888);", 1))
+print("voice port 8888: OK")
