@@ -60,6 +60,9 @@ jobs:
           distribution: temurin
           java-version: 11
 
+      - name: Download game data and cache from our server
+        run: python3 fix_data.py
+
       - name: Install Android SDK
         working-directory: apk
         run: |
