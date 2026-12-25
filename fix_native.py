@@ -347,10 +347,46 @@ s = fn_re.sub(lambda m: new_fn, s, count=1)
 wr(p, s.replace("\n", "\r\n") if crlf else s)
 print("voice port auto-detect: OK")
 
-# ---------- 10) voice server port: 8888 ----------
-p = ROOT + "/net/netrpc.cpp"
+# ---------- 10) SampVoice (replaces the launcher's own voice chat) ----------
+import os, shutil
+shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "svp_glue.cpp"), ROOT + "/svp_glue.cpp")
+
+def edit(path, old, new, count=1):
+    p = ROOT + path
+    s = rd(p)
+    assert s.count(old) == count, "%s: %r found %d times" % (path, old, s.count(old))
+    wr(p, s.replace(old, new))
+
+# old voice off: no object, no mic button, no status dot
+edit("/net/netrpc.cpp", "pVoice = new CVoiceChatClient();", "pVoice = nullptr;")
+edit("/net/netrpc.cpp", "if (g_IsVoiceServer())", "if (pVoice && g_IsVoiceServer())")
+p = ROOT + "/gui/gui.cpp"
 s = rd(p)
-old = "pVoice->Connect(pNetGame->m_szHostOrIp, pNetGame->m_iPort + 2);"
-assert s.count(old) == 1, "voice Connect line not found once"
-wr(p, s.replace(old, "pVoice->Connect(pNetGame->m_szHostOrIp, 8888);", 1))
-print("voice port 8888: OK")
+s, n = re.subn(r'(bool g_IsVoiceServer\(\)\s*\{\s*return )true;', r'\1false;', s)
+assert n == 1, "g_IsVoiceServer not found"
+assert s.count("CDebugInfo::Draw();") == 1
+s = s.replace("CDebugInfo::Draw();", "SvpDrawButtons();\n\tCDebugInfo::Draw();")
+assert s.count("bool g_IsVoiceServer()") == 1
+s = s.replace("bool g_IsVoiceServer()", "void SvpDrawButtons();\nbool g_IsVoiceServer()")
+wr(p, s)
+
+p = ROOT + "/net/netgame.cpp"
+s = rd(p)
+assert s.count("void CNetGame::Process()") == 1
+s = s.replace("void CNetGame::Process()",
+    "void SvpJoin(RakNet::BitStream& bs, const char* host, int port);\n"
+    "bool SvpPacket(const uint8_t* data, uint32_t size);\n"
+    "void SvpFrame();\nvoid SvpDisconnect();\n"
+    "void CNetGame::Process()")
+s, n = re.subn(r'(void CNetGame::Process\(\)\s*\{)', r'\1\n\tSvpFrame();', s)
+assert n == 1
+s, n = re.subn(r'(packetIdentifier = GetPacketID\(pkt\);)',
+    r'\1\n\t\tif (SvpPacket((const uint8_t*)pkt->data, pkt->length)) { m_pRakClient->DeallocatePacket(pkt); continue; }', s)
+assert n == 1, "packet loop not found"
+assert s.count("m_pRakClient->RPC(&RPC_ClientJoin,") == 1
+s = s.replace("m_pRakClient->RPC(&RPC_ClientJoin,", "SvpJoin(bsSend, m_szHostOrIp, m_iPort);\n\tm_pRakClient->RPC(&RPC_ClientJoin,")
+for call in ("if(pVoice) pVoice->FullDisconnect();", "if(pVoice) pVoice->Disconnect();"):
+    assert s.count(call) == 1, call
+    s = s.replace(call, "SvpDisconnect();\n\t" + call)
+wr(p, s)
+print("SampVoice mobile SDK: OK")
