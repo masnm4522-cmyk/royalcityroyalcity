@@ -155,7 +155,7 @@ void SvpDrawButtons()
     if (n > sizeof(keys)) n = sizeof(keys);
 
     ImGuiIO& io = ImGui::GetIO();
-    float size = io.DisplaySize.y * 0.11f;
+    float size = io.DisplaySize.y * 0.12f;
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - size * 1.4f, io.DisplaySize.y * 0.36f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##svp", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -163,17 +163,36 @@ void SvpDrawButtons()
     for (uint32_t i = 0; i < n; i++)
     {
         uint8_t k = keys[i];
-        char label[32];
-        if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) snprintf(label, sizeof(label), "MIC %c##%d", k, k);
-        else snprintf(label, sizeof(label), "MIC##%d", k);
-        bool on = g_held[k];
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.8f, 0.1f, 0.1f, 1.0f));
-        if (ImGui::Button(label, ImVec2(size, size)))
+        char id[16];
+        snprintf(id, sizeof(id), "##mic%d", k);
+        if (ImGui::InvisibleButton(id, ImVec2(size, size)))
         {
-            g_held[k] = !on;
+            g_held[k] = !g_held[k];
             p_svp_set_key_state(g_svp, k, g_held[k] ? 1 : 0);
         }
-        if (on) ImGui::PopStyleColor();
+
+        // round button with a microphone: white = off, red = talking
+        ImVec2 p0 = ImGui::GetItemRectMin();
+        ImVec2 c(p0.x + size * 0.5f, p0.y + size * 0.5f);
+        float s = size;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImU32 back = g_held[k] ? IM_COL32(210, 30, 30, 255) : IM_COL32(255, 255, 255, 255);
+        ImU32 ink = g_held[k] ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 255);
+        dl->AddCircleFilled(c, s * 0.48f, IM_COL32(0, 0, 0, 255), 40);
+        dl->AddCircleFilled(c, s * 0.43f, back, 40);
+        // capsule
+        dl->AddRectFilled(ImVec2(c.x - s * 0.10f, c.y - s * 0.27f), ImVec2(c.x + s * 0.10f, c.y + s * 0.05f), ink, s * 0.10f);
+        // holder, stem and base
+        dl->PathArcTo(ImVec2(c.x, c.y - s * 0.04f), s * 0.17f, 0.0f, 3.14159f, 20);
+        dl->PathStroke(ink, false, s * 0.045f);
+        dl->AddLine(ImVec2(c.x, c.y + s * 0.13f), ImVec2(c.x, c.y + s * 0.23f), ink, s * 0.045f);
+        dl->AddLine(ImVec2(c.x - s * 0.11f, c.y + s * 0.23f), ImVec2(c.x + s * 0.11f, c.y + s * 0.23f), ink, s * 0.045f);
+        // key letter, so two buttons can be told apart
+        if (n > 1 && ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')))
+        {
+            char letter[2] = { (char)k, 0 };
+            dl->AddText(ImVec2(c.x + s * 0.20f, c.y - s * 0.28f), ink, letter);
+        }
     }
     ImGui::End();
     ImGui::PopStyleColor();
