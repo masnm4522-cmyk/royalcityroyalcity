@@ -4,15 +4,10 @@ import re
 
 BASE = "apk/app/src/main/java/ru/red_catqueen/brilliantlauncher/"
 
-WORKER = r'''package ru.red_catqueen.brilliantlauncher.work;
+GAMEDATA = r'''package ru.red_catqueen.brilliantlauncher.work;
 
 import android.content.Context;
 import android.util.Log;
-
-import androidx.annotation.NonNull;
-import androidx.work.Data;
-import androidx.work.Worker;
-import androidx.work.WorkerParameters;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -27,63 +22,69 @@ import java.util.zip.ZipFile;
 
 import ru.red_catqueen.brilliantlauncher.config.UnzipConfig;
 
-public class LoadWorkCache extends Worker {
+// Plain thread: no 10 minute limit, survives the screen being recreated.
+public class GameData {
     private static final String SITE = "https://srsamp.ir/launcher/files/";
-    private long lastReport = 0;
 
-    public LoadWorkCache(@NonNull Context context, @NonNull WorkerParameters params) {
-        super(context, params);
+    public static volatile int percent = 0;
+    public static volatile String message = "";
+    public static volatile String detail = "";
+    public static volatile boolean done = false;
+
+    private static Thread thread;
+    private static Context app;
+
+    public static synchronized void start(Context context) {
+        if (thread != null && thread.isAlive()) return;
+        app = context.getApplicationContext();
+        done = false;
+        percent = 0;
+        message = "آماده‌سازی";
+        detail = "";
+        thread = new Thread(GameData::run);
+        thread.start();
     }
 
-    @NonNull
-    @Override
-    public Result doWork() {
-        if (!UnzipConfig.IsWorker) return Result.success();
+    private static void run() {
         int version = Math.max(1, UnzipConfig.version_client);
         // remove the copy an older version unpacked into the wrong place (files/data/files)
-        File wrong = new File(getApplicationContext().getExternalFilesDir(null), "data");
+        File wrong = new File(app.getExternalFilesDir(null), "data");
         delete(new File(wrong, "files"));
         delete(new File(wrong, "cache"));
         new File(wrong, "files.ini").delete();
-        try {
-            install("data.zip", "دیتا", true);
-            install("cache.zip", "کش", false);
-        } catch (Exception e) {
-            Log.e("redcat", "install failed", e);
-            report(0, "خطا، دوباره تلاش می‌شود: " + e.getMessage(), "", true);
-            return Result.retry();   // download continues where it stopped
+        while (true) {
+            try {
+                install("data.zip", "دیتا", true);
+                install("cache.zip", "کش", false);
+                break;
+            } catch (Exception e) {
+                Log.e("redcat", "install failed", e);
+                message = "خطا، دوباره تلاش می‌شود";
+                detail = String.valueOf(e.getMessage());
+                try { Thread.sleep(8000); } catch (InterruptedException stop) { return; }
+            }
         }
-        getApplicationContext().getSharedPreferences("gamedata", Context.MODE_PRIVATE)
-                .edit().putInt("version", version).commit();
-        try (OutputStream os = new FileOutputStream(new File(getApplicationContext().getExternalFilesDir(null), "data_version.txt"))) {
+        app.getSharedPreferences("gamedata", Context.MODE_PRIVATE).edit().putInt("version", version).commit();
+        try (OutputStream os = new FileOutputStream(new File(app.getExternalFilesDir(null), "data_version.txt"))) {
             os.write(String.valueOf(version).getBytes());
         } catch (IOException e) {
             Log.e("redcat", "version mark failed", e);
         }
-        setProgressAsync(new Data.Builder().putInt("install", 1).build());
-        for (int i = 0; i < 100 && !UnzipConfig.EndWork; i++) {   // let the screen read it
-            try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
-        }
-        return Result.success();
+        done = true;
     }
 
-    private void report(int percent, String message, String detail, boolean force) {
-        long now = System.currentTimeMillis();
-        if (!force && now - lastReport < 300) return;
-        lastReport = now;
-        setProgressAsync(new Data.Builder()
-                .putInt("progress", percent)
-                .putString("message", message)
-                .putString("megabyte", detail)
-                .build());
+    private static void report(int p, String m, String d, boolean force) {
+        percent = p;
+        message = m;
+        detail = d;
     }
 
     private static String mb(long bytes) {
         return (bytes / 1048576) + " MB";
     }
 
-    private void install(String name, String title, boolean required) throws IOException {
-        Context c = getApplicationContext();
+    private static void install(String name, String title, boolean required) throws IOException {
+        Context c = app;
         File zip = new File(c.getExternalCacheDir(), name);
         if (!download(SITE + name, zip, title, required)) return;
         try {
@@ -95,7 +96,7 @@ public class LoadWorkCache extends Worker {
         zip.delete();
     }
 
-    private boolean download(String address, File out, String title, boolean required) throws IOException {
+    private static boolean download(String address, File out, String title, boolean required) throws IOException {
         long have = out.exists() ? out.length() : 0;
         HttpURLConnection con = (HttpURLConnection) new URL(address).openConnection();
         con.setConnectTimeout(20000);
@@ -115,7 +116,6 @@ public class LoadWorkCache extends Worker {
                 byte[] buf = new byte[65536];
                 int n;
                 while ((n = in.read(buf)) > 0) {
-                    if (isStopped()) throw new IOException("stopped");
                     os.write(buf, 0, n);
                     have += n;
                     int percent = total > 0 ? (int) (have * 100 / total) : 0;
@@ -142,7 +142,7 @@ public class LoadWorkCache extends Worker {
         file.delete();
     }
 
-    private void unzip(File file, File target, String title) throws IOException {
+    private static void unzip(File file, File target, String title) throws IOException {
         try (ZipFile zip = new ZipFile(file)) {
             long total = 0, done = 0;
             for (Enumeration<? extends ZipEntry> e = zip.entries(); e.hasMoreElements(); )
@@ -161,8 +161,7 @@ public class LoadWorkCache extends Worker {
                 try (InputStream in = zip.getInputStream(entry); OutputStream os = new FileOutputStream(out)) {
                     int n;
                     while ((n = in.read(buf)) > 0) {
-                        if (isStopped()) throw new IOException("stopped");
-                        os.write(buf, 0, n);
+                            os.write(buf, 0, n);
                         done += n;
                         int percent = total > 0 ? (int) (done * 100 / total) : 0;
                         report(percent, "نصب " + title, mb(done) + " / " + mb(total), false);
@@ -176,7 +175,45 @@ public class LoadWorkCache extends Worker {
 }
 '''
 
-open(BASE + "work/LoadWorkCache.java", "w", encoding="utf-8").write(WORKER)
+UI = r'''
+    private void installData() {
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ImageView bar = findViewById(R.id.imageView8);
+        TextView percentText = findViewById(R.id.textView15);
+        TextView messageText = findViewById(R.id.textView14);
+        TextView detailText = findViewById(R.id.textView16);
+        ru.red_catqueen.brilliantlauncher.work.GameData.start(this);
+        android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                int percent = ru.red_catqueen.brilliantlauncher.work.GameData.percent;
+                messageText.setText(ru.red_catqueen.brilliantlauncher.work.GameData.message);
+                detailText.setText(ru.red_catqueen.brilliantlauncher.work.GameData.detail);
+                percentText.setText(percent + "%");
+                new ProgressBar().setProgress(LoadActivity.this, bar, percent);
+                if (ru.red_catqueen.brilliantlauncher.work.GameData.done) {
+                    UnzipConfig.LoadType = 0;
+                    Toasty.success(LoadActivity.this, "بازی نصب شد", Toasty.LENGTH_LONG).show();
+                    startActivity(new Intent(LoadActivity.this, SplashActivity.class));
+                    finish();
+                    return;
+                }
+                handler.postDelayed(this, 300);
+            }
+        });
+    }
+'''
+
+open(BASE + "work/GameData.java", "w", encoding="utf-8").write(GAMEDATA)
+
+p = BASE + "activity/LoadActivity.java"
+s = open(p, encoding="utf-8", errors="surrogateescape", newline="").read()
+s, n = re.subn(r"(public void GetGameCacheConfig\(\)\s*\{)",
+               lambda m: UI.lstrip("\n") + "\n    " + m.group(1) + "\n        if (UnzipConfig.LoadType == 5) {\n            installData();\n            return;\n        }", s)
+assert n == 1, "GetGameCacheConfig not found"
+open(p, "w", encoding="utf-8", errors="surrogateescape", newline="").write(s)
 
 p = BASE + "fragment/HomeFragment.java"
 s = open(p, encoding="utf-8", errors="surrogateescape", newline="").read()
