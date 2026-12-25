@@ -74,6 +74,13 @@ jobs:
           sudo apt-get install -y libtinfo5 libncurses5 || true
           "$ANDROID_HOME/ndk/16.1.4479499/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version || true
 
+      - name: Add SampVoice mobile SDK (v1.8.1)
+        run: |
+          curl -fsSL -o svp.zip https://github.com/Walter-Correa/SampVoice-Plus/releases/download/v1.8.1/SampVoice-Plus-Android-SDK.zip
+          echo "55d484ad78aca1f13bb99f1bd8b7296d6d597822347941c38a2fbd77d5a5a397  svp.zip" | sha256sum -c -
+          unzip -q svp.zip -d svp
+          cp svp/lib/armeabi-v7a/libsvplus_mobile.so apk/app/src/main/jniLibs/armeabi-v7a/
+
       - name: Build libsamp.so from source (no server select panel)
         run: |
           test -f jni_src.zip || { echo "jni_src.zip not found in repo"; exit 1; }
@@ -93,6 +100,7 @@ jobs:
           # and don't compile. Android.mk picks up every *.cpp, so remove them before building.
           rm -f jni/CSound.cpp jni/CSound.hpp jni/CSoundManager.cpp jni/CSoundManager.hpp
           # Fix: voice-chat null pointer when the mic is not allowed + write crash log before the system handler kills the app
+          cp "$GITHUB_WORKSPACE/svp/include/svplus_mobile.h" jni/
           python3 "$GITHUB_WORKSPACE/fix_native.py" jni
           cd ../..
           NDKB="$ANDROID_HOME/ndk/16.1.4479499/ndk-build"
