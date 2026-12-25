@@ -39,7 +39,12 @@ public class LoadWorkCache extends Worker {
     @Override
     public Result doWork() {
         if (!UnzipConfig.IsWorker) return Result.success();
-        int version = UnzipConfig.version_client;
+        int version = Math.max(1, UnzipConfig.version_client);
+        // remove the copy an older version unpacked into the wrong place (files/data/files)
+        File wrong = new File(getApplicationContext().getExternalFilesDir(null), "data");
+        delete(new File(wrong, "files"));
+        delete(new File(wrong, "cache"));
+        new File(wrong, "files.ini").delete();
         try {
             install("data.zip", "دیتا", true);
             install("cache.zip", "کش", false);
@@ -50,6 +55,11 @@ public class LoadWorkCache extends Worker {
         }
         getApplicationContext().getSharedPreferences("gamedata", Context.MODE_PRIVATE)
                 .edit().putInt("version", version).commit();
+        try (OutputStream os = new FileOutputStream(new File(getApplicationContext().getExternalFilesDir(null), "data_version.txt"))) {
+            os.write(String.valueOf(version).getBytes());
+        } catch (IOException e) {
+            Log.e("redcat", "version mark failed", e);
+        }
         setProgressAsync(new Data.Builder().putInt("install", 1).build());
         for (int i = 0; i < 100 && !UnzipConfig.EndWork; i++) {   // let the screen read it
             try { Thread.sleep(100); } catch (InterruptedException ignored) { break; }
@@ -119,12 +129,17 @@ public class LoadWorkCache extends Worker {
         }
     }
 
-    // zip may start with data/com.brilliant.cr/, com.brilliant.cr/ or files/
+    // keep everything from the first "files/" folder, wherever it sits in the zip
     private static String relative(String entry) {
-        String pkg = UnzipConfig.game_app_name + "/";
-        int i = entry.indexOf(pkg);
-        if (i >= 0) return entry.substring(i + pkg.length());
-        return entry.startsWith("files/") ? entry : "files/" + entry;
+        if (entry.startsWith("files/")) return entry;
+        int i = entry.indexOf("/files/");
+        return i >= 0 ? entry.substring(i + 1) : null;
+    }
+
+    private static void delete(File file) {
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) delete(child);
+        file.delete();
     }
 
     private void unzip(File file, File target, String title) throws IOException {
@@ -137,7 +152,9 @@ public class LoadWorkCache extends Worker {
             for (Enumeration<? extends ZipEntry> e = zip.entries(); e.hasMoreElements(); ) {
                 ZipEntry entry = e.nextElement();
                 if (entry.isDirectory()) continue;
-                File out = new File(target, relative(entry.getName()));
+                String path = relative(entry.getName());
+                if (path == null) continue;
+                File out = new File(target, path);
                 if (!out.getCanonicalPath().startsWith(root)) continue;
                 File dir = out.getParentFile();
                 if (!dir.exists() && !dir.mkdirs()) throw new IOException("mkdir " + dir);
@@ -152,6 +169,7 @@ public class LoadWorkCache extends Worker {
                     }
                 }
             }
+            if (done == 0) throw new IOException("no files/ folder in zip");
             report(100, "نصب " + title, mb(total), true);
         }
     }
@@ -164,7 +182,14 @@ p = BASE + "fragment/HomeFragment.java"
 s = open(p, encoding="utf-8", errors="surrogateescape", newline="").read()
 check = '''
         // new data version on the server -> download it before playing
-        if (UnzipConfig.version_client > getContext().getSharedPreferences("gamedata", 0).getInt("version", 0)) {
+        int installed = getContext().getSharedPreferences("gamedata", 0).getInt("version", 0);
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(
+                new File(getContext().getExternalFilesDir(null), "data_version.txt")))) {
+            installed = Math.max(installed, Integer.parseInt(r.readLine().trim()));
+        } catch (Exception ignored) {
+        }
+        if (UnzipConfig.version_client > installed) {
+            Toasty.info(getContext(), "دیتا: سرور " + UnzipConfig.version_client + " / گوشی " + installed, Toasty.LENGTH_LONG).show();
             UnzipConfig.LoadType = 5;
             startActivity(new Intent(getContext(), LoadActivity.class));
             getActivity().finish();
