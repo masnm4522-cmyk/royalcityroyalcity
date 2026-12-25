@@ -144,7 +144,7 @@ bool SvpPacket(const uint8_t* data, uint32_t size)
 
 void SvpFrame() { if (g_svp) p_svp_frame(g_svp); }
 
-// one button per key the server registered: tap = talk, tap again = stop
+// one mic button (local voice, key B): tap = talk, tap again = stop
 void SvpDrawButtons()
 {
     if (!g_svp || !g_joined) return;
@@ -154,9 +154,14 @@ void SvpDrawButtons()
     if (p_svp_get_keys(g_svp, keys, sizeof(keys), &n, &gen) != SVP_OK || !n) return;
     if (n > sizeof(keys)) n = sizeof(keys);
 
+    uint8_t main_key = keys[0];
+    for (uint32_t i = 0; i < n; i++) if (keys[i] == 'B') main_key = keys[i];
+    keys[0] = main_key;
+    n = 1;
+
     ImGuiIO& io = ImGui::GetIO();
     float size = io.DisplaySize.y * 0.12f;
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - size * 1.4f, io.DisplaySize.y * 0.36f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.80f, io.DisplaySize.y * 0.43f));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
     ImGui::Begin("##svp", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_AlwaysAutoResize);
@@ -187,12 +192,6 @@ void SvpDrawButtons()
         dl->PathStroke(ink, false, s * 0.045f);
         dl->AddLine(ImVec2(c.x, c.y + s * 0.13f), ImVec2(c.x, c.y + s * 0.23f), ink, s * 0.045f);
         dl->AddLine(ImVec2(c.x - s * 0.11f, c.y + s * 0.23f), ImVec2(c.x + s * 0.11f, c.y + s * 0.23f), ink, s * 0.045f);
-        // key letter, so two buttons can be told apart
-        if (n > 1 && ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')))
-        {
-            char letter[2] = { (char)k, 0 };
-            dl->AddText(ImVec2(c.x + s * 0.20f, c.y - s * 0.28f), ink, letter);
-        }
     }
     ImGui::End();
     ImGui::PopStyleColor();
