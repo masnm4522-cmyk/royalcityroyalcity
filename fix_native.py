@@ -499,14 +499,86 @@ sub1("/net/scriptrpc.cpp", r"pRakClient->UnregisterAsRemoteProcedureCall\(&RPC_S
                             "\n\tpRakClient->UnregisterAsRemoteProcedureCall(&RPC_StopObjectId);")
 print("MoveObject / StopObject: OK")
 
-# ---------- 13) temporary lift test messages ----------
-edit("/net/scriptrpc.cpp", "	if (pObject) pObject->StartMove(from, to, speed, rot);\n",
-     "	static int shown = 0;\n"
-     "	if (shown < 20 && pChatWindow)\n"
+# ---------- 14) passenger: no kick on exit, and a boarding button ----------
+# while getting out the seat is unknown (-1 -> 255) and the server kicks for that
+edit("/net/localplayer.cpp", "psSync.byteSeatFlags = m_pPlayerPed->GetVehicleSeatID();",
+     "psSync.byteSeatFlags = m_pPlayerPed->GetVehicleSeatID();\n"
+     "	if (psSync.byteSeatFlags < 1 || psSync.byteSeatFlags > 7) return;")
+
+BUTTON = r"""static void DrawPassengerButton()
+{
+	if (!pNetGame || !pNetGame->GetPlayerPool() || !pNetGame->GetVehiclePool()) return;
+	CLocalPlayer* pLocal = pNetGame->GetPlayerPool()->GetLocalPlayer();
+	if (!pLocal || !pLocal->GetPlayerPed()) return;
+	if (pLocal->GetPlayerPed()->IsInVehicle() || pLocal->GetPlayerPed()->IsAPassenger()) return;
+	CVehiclePool* pPool = pNetGame->GetVehiclePool();
+	VEHICLEID id = pPool->FindNearestToLocalPlayerPed();
+	if (id >= MAX_VEHICLES || !pPool->GetSlotState(id) || !pPool->GetAt(id)) return;
+	if (pPool->GetAt(id)->GetDistanceFromLocalPlayerPed() >= 4.0f) return;
+
+	ImGuiIO& io = ImGui::GetIO();
+	float s = io.DisplaySize.y * 0.12f;
+	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.80f, io.DisplaySize.y * 0.58f));
+	ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+	ImGui::Begin("##passenger", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+		ImGuiWindowFlags_AlwaysAutoResize);
+	if (ImGui::InvisibleButton("##seat", ImVec2(s, s))) pLocal->HandlePassengerEntryEx();
+	ImVec2 p = ImGui::GetItemRectMin();
+	ImVec2 c(p.x + s * 0.5f, p.y + s * 0.5f);
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+	ImU32 white = IM_COL32(255, 255, 255, 255), black = IM_COL32(0, 0, 0, 255);
+	dl->AddCircleFilled(c, s * 0.48f, black, 40);
+	dl->AddCircleFilled(c, s * 0.43f, white, 40);
+	// seated passenger: head, back, legs and the seat
+	dl->AddCircleFilled(ImVec2(c.x - s * 0.06f, c.y - s * 0.22f), s * 0.085f, black, 20);
+	dl->AddLine(ImVec2(c.x - s * 0.08f, c.y - s * 0.09f), ImVec2(c.x - s * 0.04f, c.y + s * 0.11f), black, s * 0.11f);
+	dl->AddLine(ImVec2(c.x - s * 0.04f, c.y + s * 0.11f), ImVec2(c.x + s * 0.15f, c.y + s * 0.11f), black, s * 0.09f);
+	dl->AddLine(ImVec2(c.x + s * 0.15f, c.y + s * 0.11f), ImVec2(c.x + s * 0.19f, c.y + s * 0.27f), black, s * 0.08f);
+	dl->AddLine(ImVec2(c.x - s * 0.20f, c.y - s * 0.12f), ImVec2(c.x - s * 0.15f, c.y + s * 0.21f), black, s * 0.06f);
+	dl->AddLine(ImVec2(c.x - s * 0.15f, c.y + s * 0.21f), ImVec2(c.x + s * 0.07f, c.y + s * 0.21f), black, s * 0.06f);
+	ImGui::End();
+	ImGui::PopStyleColor();
+}
+
+"""
+edit("/gui/gui.cpp", "void SvpDrawButtons();\n", BUTTON + "void SvpDrawButtons();\n")
+edit("/gui/gui.cpp", "SvpDrawButtons();\n\tCDebugInfo::Draw();", "SvpDrawButtons();\n\tDrawPassengerButton();\n\tCDebugInfo::Draw();")
+print("passenger button + exit fix: OK")
+
+# ---------- 15) temporary: where did the server put the nearest vehicle? ----------
+edit("/net/netrpc.cpp", "void WorldVehicleAdd(RPCParameters *rpcParams)",
+     "float g_vehSpawn[MAX_VEHICLES][5];\nvoid WorldVehicleAdd(RPCParameters *rpcParams)")
+edit("/net/netrpc.cpp", "bsData.Read((char *)&NewVehicle,sizeof(NEW_VEHICLE));",
+     "bsData.Read((char *)&NewVehicle,sizeof(NEW_VEHICLE));\n"
+     "	if (NewVehicle.VehicleID < MAX_VEHICLES)\n"
      "	{\n"
-     "		shown++;\n"
-     "		pChatWindow->AddDebugMessage(\"MoveObject %d %s z=%.1f speed=%.1f\", (int)id, pObject ? \"OK\" : \"MISSING\", to.Z, speed);\n"
-     "	}\n"
-     "	if (pObject) pObject->StartMove(from, to, speed, rot);\n")
-edit("/net/netgame.cpp", "Royal City Started..", "Royal City Started.. [lift test]")
-print("lift test messages: OK")
+     "		float* s = g_vehSpawn[NewVehicle.VehicleID];\n"
+     "		s[0] = NewVehicle.vecPos.X; s[1] = NewVehicle.vecPos.Y; s[2] = NewVehicle.vecPos.Z;\n"
+     "		s[3] = NewVehicle.fRotation; s[4] = NewVehicle.byteInterior;\n"
+     "	}")
+INFO = r"""extern float g_vehSpawn[MAX_VEHICLES][5];
+static void DrawVehicleInfo()
+{
+	if (!pNetGame || !pNetGame->GetPlayerPool() || !pNetGame->GetVehiclePool()) return;
+	CLocalPlayer* pLocal = pNetGame->GetPlayerPool()->GetLocalPlayer();
+	if (!pLocal || !pLocal->GetPlayerPed() || pLocal->GetPlayerPed()->IsInVehicle()) return;
+	CVehiclePool* pPool = pNetGame->GetVehiclePool();
+	VEHICLEID id = pPool->FindNearestToLocalPlayerPed();
+	if (id >= MAX_VEHICLES || !pPool->GetSlotState(id) || !pPool->GetAt(id)) return;
+	if (pPool->GetAt(id)->GetDistanceFromLocalPlayerPed() >= 10.0f) return;
+	MATRIX4X4 m;
+	pPool->GetAt(id)->GetMatrix(&m);
+	float* s = g_vehSpawn[id];
+	ImGuiIO& io = ImGui::GetIO();
+	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.25f, io.DisplaySize.y * 0.74f));
+	ImGui::Begin("##vehinfo", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+		ImGuiWindowFlags_AlwaysAutoResize);
+	ImGui::Text("ID %d   server: %.1f %.1f %.1f  a=%.0f int=%d", (int)id, s[0], s[1], s[2], s[3], (int)s[4]);
+	ImGui::Text("now:    %.1f %.1f %.1f", m.pos.X, m.pos.Y, m.pos.Z);
+	ImGui::End();
+}
+
+"""
+edit("/gui/gui.cpp", "void SvpDrawButtons();\n", INFO + "void SvpDrawButtons();\n")
+edit("/gui/gui.cpp", "DrawPassengerButton();\n\tCDebugInfo::Draw();", "DrawPassengerButton();\n\tDrawVehicleInfo();\n\tCDebugInfo::Draw();")
+print("vehicle position test: OK")
