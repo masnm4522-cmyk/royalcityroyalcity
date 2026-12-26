@@ -545,40 +545,90 @@ edit("/gui/gui.cpp", "void SvpDrawButtons();\n", BUTTON + "void SvpDrawButtons()
 edit("/gui/gui.cpp", "SvpDrawButtons();\n\tCDebugInfo::Draw();", "SvpDrawButtons();\n\tDrawPassengerButton();\n\tCDebugInfo::Draw();")
 print("passenger button + exit fix: OK")
 
-# ---------- 15) temporary: where did the server put the nearest vehicle? ----------
+# ---------- 15) parked vehicles stay where the server put them ----------
+# The empty vehicle fell / slid while its area was not loaded. Keep it at its spot
+# until somebody uses it; after that keep it where it was last left.
 edit("/net/netrpc.cpp", "void WorldVehicleAdd(RPCParameters *rpcParams)",
-     "float g_vehSpawn[MAX_VEHICLES][5];\nvoid WorldVehicleAdd(RPCParameters *rpcParams)")
+     "float g_vehRest[MAX_VEHICLES][4];\nbool g_vehUsed[MAX_VEHICLES];\nvoid WorldVehicleAdd(RPCParameters *rpcParams)")
 edit("/net/netrpc.cpp", "bsData.Read((char *)&NewVehicle,sizeof(NEW_VEHICLE));",
      "bsData.Read((char *)&NewVehicle,sizeof(NEW_VEHICLE));\n"
      "	if (NewVehicle.VehicleID < MAX_VEHICLES)\n"
      "	{\n"
-     "		float* s = g_vehSpawn[NewVehicle.VehicleID];\n"
-     "		s[0] = NewVehicle.vecPos.X; s[1] = NewVehicle.vecPos.Y; s[2] = NewVehicle.vecPos.Z;\n"
-     "		s[3] = NewVehicle.fRotation; s[4] = NewVehicle.byteInterior;\n"
+     "		float* r = g_vehRest[NewVehicle.VehicleID];\n"
+     "		r[0] = NewVehicle.vecPos.X; r[1] = NewVehicle.vecPos.Y; r[2] = NewVehicle.vecPos.Z;\n"
+     "		r[3] = NewVehicle.fRotation;\n"
+     "		g_vehUsed[NewVehicle.VehicleID] = false;\n"
      "	}")
-INFO = r"""extern float g_vehSpawn[MAX_VEHICLES][5];
-static void DrawVehicleInfo()
+
+HOLD = r"""extern float g_vehRest[MAX_VEHICLES][4];
+extern bool g_vehUsed[MAX_VEHICLES];
+static void HoldParkedVehicle(CVehicle* pVehicle, int id)
 {
-	if (!pNetGame || !pNetGame->GetPlayerPool() || !pNetGame->GetVehiclePool()) return;
+	if (!pVehicle || !pVehicle->m_pVehicle || !GamePool_Vehicle_GetAt(pVehicle->m_dwGTAId)) return;
+	int model = pVehicle->m_pVehicle->entity.nModelIndex;
+	switch (model)	// trailers and trains move without a driver
+	{
+		case 435: case 450: case 584: case 591: case 606: case 607: case 608: case 610: case 611:
+		case 449: case 537: case 538: case 569: case 570: case 590: return;
+	}
+	bool occupied = pVehicle->m_pVehicle->pDriver != 0;
+	for (int i = 0; i < 7; i++)
+		if (pVehicle->m_pVehicle->pPassengers[i]) occupied = true;
+
+	float dist = pVehicle->GetDistanceFromLocalPlayerPed();
 	CLocalPlayer* pLocal = pNetGame->GetPlayerPool()->GetLocalPlayer();
-	if (!pLocal || !pLocal->GetPlayerPed() || pLocal->GetPlayerPed()->IsInVehicle()) return;
-	CVehiclePool* pPool = pNetGame->GetVehiclePool();
-	VEHICLEID id = pPool->FindNearestToLocalPlayerPed();
-	if (id >= MAX_VEHICLES || !pPool->GetSlotState(id) || !pPool->GetAt(id)) return;
-	if (pPool->GetAt(id)->GetDistanceFromLocalPlayerPed() >= 10.0f) return;
+	bool bumped = pLocal && pLocal->GetPlayerPed() && pLocal->GetPlayerPed()->IsInVehicle() && dist < 7.0f;
+
 	MATRIX4X4 m;
-	pPool->GetAt(id)->GetMatrix(&m);
-	float* s = g_vehSpawn[id];
-	ImGuiIO& io = ImGui::GetIO();
-	ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.25f, io.DisplaySize.y * 0.74f));
-	ImGui::Begin("##vehinfo", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-		ImGuiWindowFlags_AlwaysAutoResize);
-	ImGui::Text("ID %d   server: %.1f %.1f %.1f  a=%.0f int=%d", (int)id, s[0], s[1], s[2], s[3], (int)s[4]);
-	ImGui::Text("now:    %.1f %.1f %.1f", m.pos.X, m.pos.Y, m.pos.Z);
-	ImGui::End();
+	pVehicle->GetMatrix(&m);
+	float* r = g_vehRest[id];
+	if (occupied || bumped) g_vehUsed[id] = true;
+	if (occupied || (g_vehUsed[id] && dist < 50.0f))
+	{
+		r[0] = m.pos.X; r[1] = m.pos.Y; r[2] = m.pos.Z;
+		r[3] = (float)atan2(-m.up.X, m.up.Y) * 57.29578f;
+		return;
+	}
+
+	bool loaded = dist < 40.0f;	// near: let the wheels settle on the ground
+	float dx = m.pos.X - r[0], dy = m.pos.Y - r[1], dz = m.pos.Z - r[2];
+	if (dx * dx + dy * dy > 0.25f || dz > 1.5f || dz < -1.5f)
+	{
+		pVehicle->TeleportTo(r[0], r[1], r[2]);
+		ScriptCommand(&set_car_z_angle, pVehicle->m_dwGTAId, r[3]);
+	}
+	VECTOR v;
+	pVehicle->GetMoveSpeedVector(&v);
+	v.X = 0.0f; v.Y = 0.0f;
+	if (!loaded) v.Z = 0.0f;
+	pVehicle->SetMoveSpeedVector(v);
+	v.Z = 0.0f;
+	pVehicle->SetTurnSpeedVector(v);
 }
 
 """
-edit("/gui/gui.cpp", "void SvpDrawButtons();\n", INFO + "void SvpDrawButtons();\n")
-edit("/gui/gui.cpp", "DrawPassengerButton();\n\tCDebugInfo::Draw();", "DrawPassengerButton();\n\tDrawVehicleInfo();\n\tCDebugInfo::Draw();")
-print("vehicle position test: OK")
+edit("/net/vehiclepool.cpp", "void CVehiclePool::Process()", HOLD + "void CVehiclePool::Process()")
+p = ROOT + "/net/vehiclepool.cpp"
+s = rd(p)
+head, tail = s.split("void CVehiclePool::Process()", 1)
+assert tail.count("pVehicle = m_pVehicles[x];") >= 1
+tail = tail.replace("pVehicle = m_pVehicles[x];", "pVehicle = m_pVehicles[x];\n			HoldParkedVehicle(pVehicle, x);", 1)
+wr(p, head + "void CVehiclePool::Process()" + tail)
+if '#include <math.h>' not in rd(p):
+    wr(p, "#include <math.h>\n" + rd(p))
+
+# the server moving a vehicle moves its parking spot too
+edit("/net/scriptrpc.cpp", "void ScrSetVehiclePos(RPCParameters *rpcParams)",
+     "extern float g_vehRest[MAX_VEHICLES][4];\nextern bool g_vehUsed[MAX_VEHICLES];\nvoid ScrSetVehiclePos(RPCParameters *rpcParams)")
+edit("/net/scriptrpc.cpp", "pNetGame->GetVehiclePool()->GetAt(VehicleId)->TeleportTo(fX, fY, fZ);",
+     "{\n"
+     "			g_vehRest[VehicleId][0] = fX; g_vehRest[VehicleId][1] = fY; g_vehRest[VehicleId][2] = fZ;\n"
+     "			g_vehUsed[VehicleId] = false;\n"
+     "			pNetGame->GetVehiclePool()->GetAt(VehicleId)->TeleportTo(fX, fY, fZ);\n"
+     "		}")
+edit("/net/scriptrpc.cpp", "bsData.Read(fZAngle);\n", "bsData.Read(fZAngle);\n	if (VehicleId < MAX_VEHICLES) g_vehRest[VehicleId][3] = fZAngle;\n")
+# another player driving it
+edit("/net/remoteplayer.cpp", "void CRemotePlayer::StoreInCarFullSyncData(INCAR_SYNC_DATA *picSync, uint32_t dwTime)\n{",
+     "extern bool g_vehUsed[MAX_VEHICLES];\nvoid CRemotePlayer::StoreInCarFullSyncData(INCAR_SYNC_DATA *picSync, uint32_t dwTime)\n{\n"
+     "	if (picSync->VehicleID < MAX_VEHICLES) g_vehUsed[picSync->VehicleID] = true;")
+print("parked vehicles stay in place: OK")
