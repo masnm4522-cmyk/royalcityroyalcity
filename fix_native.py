@@ -592,9 +592,10 @@ static void HoldParkedVehicle(CVehicle* pVehicle, int id)
 
 	bool loaded = dist < 40.0f;	// near: let the wheels settle on the ground
 	float dx = m.pos.X - r[0], dy = m.pos.Y - r[1], dz = m.pos.Z - r[2];
-	if (dx * dx + dy * dy > 0.25f || dz > 1.5f || dz < -1.5f)
+	bool broken = !g_vehUsed[id] && (dz < -0.45f || m.at.Z < 0.90f);	// half underground or tipped
+	if (dx * dx + dy * dy > 0.25f || dz > 1.5f || dz < -1.5f || broken)
 	{
-		pVehicle->TeleportTo(r[0], r[1], r[2]);
+		pVehicle->TeleportTo(r[0], r[1], r[2] + (broken ? 0.4f : 0.0f));
 		ScriptCommand(&set_car_z_angle, pVehicle->m_dwGTAId, r[3]);
 	}
 	VECTOR v;
@@ -632,3 +633,135 @@ edit("/net/remoteplayer.cpp", "void CRemotePlayer::StoreInCarFullSyncData(INCAR_
      "extern bool g_vehUsed[MAX_VEHICLES];\nvoid CRemotePlayer::StoreInCarFullSyncData(INCAR_SYNC_DATA *picSync, uint32_t dwTime)\n{\n"
      "	if (picSync->VehicleID < MAX_VEHICLES) g_vehUsed[picSync->VehicleID] = true;")
 print("parked vehicles stay in place: OK")
+
+# ---------- 16) gold theme instead of blue ----------
+THEME = r"""ImGui::StyleColorsDark();
+	for (int c = 0; c < ImGuiCol_COUNT; c++)
+	{
+		ImVec4& v = style.Colors[c];
+		if (v.z > v.x + 0.08f && v.z >= v.y)	// every blue shade -> gold, same brightness
+		{
+			float k = v.z;
+			v = ImVec4(k * 0.86f, k * 0.65f, k * 0.12f, v.w);
+		}
+	}"""
+edit("/gui/gui.cpp", "ImGui::StyleColorsDark();", THEME)
+
+# ---------- 17) loading screen: ROYAL CITY letters fly together, gold bar ----------
+LETTERS = r"""// stroke letters on a 4x6 grid
+static void DrawLetter(ImDrawList* dl, char c, float x, float y, float u, ImU32 col, float t)
+{
+	static const char* R = "06 00,00 30 41 42 33 03,13 46";
+	static const char* O = "10 30 41 45 36 16 05 01 10";
+	static const char* Y = "00 23 40,23 26";
+	static const char* A = "06 02 20 42 46,04 44";
+	static const char* L = "00 06 46";
+	static const char* C = "41 30 10 01 05 16 36 45";
+	static const char* I = "10 30,20 26,16 36";
+	static const char* T = "00 40,20 26";
+	const char* p = c == 'R' ? R : c == 'O' ? O : c == 'Y' ? Y : c == 'A' ? A :
+		c == 'L' ? L : c == 'C' ? C : c == 'I' ? I : T;
+	ImVec2 last;
+	bool have = false;
+	while (*p)
+	{
+		if (*p == ',') { have = false; p++; continue; }
+		if (*p == ' ') { p++; continue; }
+		ImVec2 point(x + (p[0] - '0') * u, y + (p[1] - '0') * u);
+		if (have) dl->AddLine(last, point, col, t);
+		dl->AddCircleFilled(point, t * 0.5f, col, 10);
+		last = point;
+		have = true;
+		p += 2;
+	}
+}
+
+static void DrawRoyalCity(float percent)
+{
+	const char* word = "ROYAL CITY";
+	ImGuiIO& io = ImGui::GetIO();
+	float w = io.DisplaySize.x, h = io.DisplaySize.y;
+	float u = w * 0.62f / (10 * 5.6f);
+	float x0 = w * 0.5f - (9 * 5.6f * u + 4 * u) * 0.5f, y0 = h * 0.42f - 3 * u;
+	ImDrawList* dl = ImGui::GetBackgroundDrawList();
+	int letter = 0;
+	for (int i = 0; word[i]; i++)
+	{
+		if (word[i] == ' ') continue;
+		float k = (percent - letter * 9.0f) / 12.0f;	// one after another, done at ~84%
+		if (k > 1.0f) k = 1.0f;
+		if (k > 0.0f)
+		{
+			float left = (1.0f - k) * (1.0f - k);
+			float dx = (letter % 2 ? 1.0f : -1.0f) * left * w * 0.35f;
+			float dy = (letter % 3 == 0 ? -1.0f : 1.0f) * left * h * 0.45f;
+			int alpha = (int)(255 * k);
+			float x = x0 + i * 5.6f * u + dx, y = y0 + dy;
+			DrawLetter(dl, word[i], x, y, u, IM_COL32(120, 85, 15, alpha), u * 1.5f);
+			DrawLetter(dl, word[i], x, y, u, IM_COL32(232, 190, 70, alpha), u * 1.0f);
+			DrawLetter(dl, word[i], x, y - u * 0.18f, u, IM_COL32(255, 236, 165, alpha), u * 0.3f);
+		}
+		letter++;
+	}
+}
+
+"""
+edit("/game/splashscreen.cpp", "void RenderSplashScreen()\n{\n\tRenderSplash();",
+     LETTERS + "void RenderSplashScreen()\n{\n\tRenderSplash();")
+edit("/game/splashscreen.cpp", "ImGui::NewFrame();\n",
+     "ImGui::NewFrame();\n	DrawRoyalCity(*(float*)(g_libGTASA + 0x8F08C0));\n")
+edit("/game/splashscreen.cpp", "color_scheme = 1;", "color_scheme = 0;")
+edit("/game/splashscreen.cpp", "{ COLOR_BLACK,\tCOLOR_WHITE },", "{ COLOR_BLACK,	0xFF37AFD4 },")	# gold (ABGR)
+edit("/game/splashscreen.cpp", "if (splashTexture)", "if (false)")
+edit("/game/splashscreen.cpp", "rect.x2 = (RsGlobal->maximumWidth * 0.95f) * mult;",
+     "rect.x2 = RsGlobal->maximumWidth * (0.05f + 0.90f * mult);")
+
+# ---------- 18) no Russian text in game ----------
+p = ROOT + "/CLocalisation.cpp"
+s = rd(p)
+texts = ["Connecting to the server...", "Joining the game", "The server closed the connection, join again",
+         "Some files were modified, reinstall the client", "unused", "You are banned from this server",
+         "Lost connection to the server, reconnecting...", "Network problem, reconnecting...", "The server is full"]
+s, n = re.subn(r"(m_szMessages\[[^\n]*=\s*\{)[^}]*\}",
+               lambda m: m.group(1) + "\n" + ",\n".join('\t"%s"' % t for t in texts) + "\n}", s)
+assert n == 1, "message table not found"
+# an old language file in the game data must not bring Russian back
+s, n = re.subn(r"(void CLocalisation::Initialise\(const char\* szFile\)\s*\{)", r"\1\n\treturn;", s)
+assert n == 1
+wr(p, s)
+
+def english(path, lines):
+    p = ROOT + path
+    raw = open(p, "rb").read()
+    found = []
+    def swap(m):
+        found.append(1)
+        return m.group(1) + b'"' + lines[min(len(found), len(lines)) - 1].encode() + b'"'
+    raw = re.sub(rb'(Add(?:Debug|Info)Message\()"[^"\n]*[\x80-\xff][^"\n]*"', swap, raw)
+    assert len(found) == len(lines), "%s: %d russian messages" % (path, len(found))
+    open(p, "wb").write(raw)
+
+english("/net/netgame.cpp", ["Wrong server password!"])
+english("/net/netrpc.cpp", ["The server is restarting, please wait..", "CONNECTION CLOSED: bad nickname",
+                            "A nickname is 3 to 20 characters", "Use only: a-z, A-Z, 0-9 _ [ ] ( )",
+                            "Leave the game and change your name in the launcher"])
+english("/game/hooks.cpp", ["Voice chat disconnected", "Voice chat disconnected"])
+english("/voice/CVoiceChatClient.cpp", ["Voice chat disconnected"])
+
+# ---------- 19) SetPlayerVelocity (was ignored) ----------
+sub1("/net/scriptrpc.cpp", r"void ScrSetObjectRotation\(RPCParameters\* rpcParams\)",
+     lambda m: r"""void ScrSetPlayerVelocity(RPCParameters* rpcParams)
+{
+	RakNet::BitStream bs((unsigned char*)rpcParams->input, (rpcParams->numberOfBitsOfData / 8) + 1, false);
+	VECTOR v;
+	bs.Read((char*)&v, sizeof(VECTOR));
+	CLocalPlayer* pLocal = pNetGame->GetPlayerPool()->GetLocalPlayer();
+	if (pLocal && pLocal->GetPlayerPed()) pLocal->GetPlayerPed()->SetMoveSpeedVector(v);
+}
+
+""" + m.group(0))
+sub1("/net/scriptrpc.cpp", r"pRakClient->RegisterAsRemoteProcedureCall\(&RPC_ScrSetObjectRotation, ScrSetObjectRotation\);",
+     lambda m: m.group(0) + "\n\tpRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetPlayerVelocity, ScrSetPlayerVelocity);")
+sub1("/net/scriptrpc.cpp", r"pRakClient->UnregisterAsRemoteProcedureCall\(&RPC_ScrSetObjectRotation\);",
+     lambda m: m.group(0) + "\n\tpRakClient->UnregisterAsRemoteProcedureCall(&RPC_ScrSetPlayerVelocity);")
+print("gold theme, loading screen, english texts, velocity: OK")
