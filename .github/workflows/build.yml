@@ -63,6 +63,9 @@ jobs:
       - name: Download game data and cache from our server
         run: python3 fix_data.py
 
+      - name: Royal City look and name
+        run: python3 fix_brand.py
+
       - name: Install Android SDK
         working-directory: apk
         run: |
