@@ -404,3 +404,109 @@ edit("/vendor/ini/config.cpp", "switch(c) {",
      "        }\n"
      "        switch(c) {")
 print("Royal City name + [ ] nicknames: OK")
+
+# ---------- 12) MoveObject / StopObject (doors, gates, elevators) ----------
+def sub1(path, pattern, repl):
+    p = ROOT + path
+    s, n = re.subn(pattern, lambda m: repl(m), rd(p), count=1)
+    assert n == 1, "%s: %s not found" % (path, pattern)
+    wr(p, s)
+
+sub1("/game/object.h", r"void InstantRotate\(float x, float y, float z\);",
+     lambda m: m.group(0) + "\n\tvoid StartMove(VECTOR from, VECTOR to, float speed, VECTOR rot);\n"
+                            "\tVECTOR m_vecCur, m_vecTo, m_vecCurRot, m_vecRotStep;")
+sub1("/game/object.cpp", r"void CObject::InstantRotate\(float x, float y, float z\)\s*\{",
+     lambda m: m.group(0) + "\n\tm_vecCurRot.X = x; m_vecCurRot.Y = y; m_vecCurRot.Z = z;")
+sub1("/game/object.cpp", r"void CObject::SetPos\(float x, float y, float z\)\s*\{",
+     lambda m: m.group(0) + "\n\tm_byteMoving = 0;")
+sub1("/game/object.cpp", r"void CObject::Process\(float fElapsedTime\)\s*\{",
+     lambda m: m.group(0) + r'''
+	if ((m_byteMoving & 1) && GamePool_Object_GetAt(m_dwGTAId))
+	{
+		float dx = m_vecTo.X - m_vecCur.X, dy = m_vecTo.Y - m_vecCur.Y, dz = m_vecTo.Z - m_vecCur.Z;
+		float left = (float)sqrt(dx * dx + dy * dy + dz * dz);
+		float step = m_fMoveSpeed * fElapsedTime;
+		float k = (left <= step || left < 0.001f) ? 1.0f : step / left;
+		m_vecCur.X += dx * k; m_vecCur.Y += dy * k; m_vecCur.Z += dz * k;
+		ScriptCommand(&put_object_at, m_dwGTAId, m_vecCur.X, m_vecCur.Y, m_vecCur.Z);
+		InstantRotate(m_vecCurRot.X + m_vecRotStep.X * k, m_vecCurRot.Y + m_vecRotStep.Y * k,
+			m_vecCurRot.Z + m_vecRotStep.Z * k);
+		m_vecRotStep.X *= 1.0f - k; m_vecRotStep.Y *= 1.0f - k; m_vecRotStep.Z *= 1.0f - k;
+		if (k >= 1.0f) m_byteMoving = 0;
+	}
+''')
+sub1("/game/object.cpp", r"void CObject::MoveTo\(float X, float Y, float Z, float speed\)",
+     lambda m: r'''static float ShortTurn(float from, float to)
+{
+	float d = fmodf(to - from, 360.0f);
+	if (d > 180.0f) d -= 360.0f;
+	if (d < -180.0f) d += 360.0f;
+	return d;
+}
+
+void CObject::StartMove(VECTOR from, VECTOR to, float speed, VECTOR rot)
+{
+	SetPos(from.X, from.Y, from.Z);
+	m_vecCur = from;
+	m_vecTo = to;
+	m_fMoveSpeed = speed;
+	m_vecRotStep.X = m_vecRotStep.Y = m_vecRotStep.Z = 0.0f;
+	if (rot.X > -999.0f)	// -1000 = keep rotation
+	{
+		m_vecRotStep.X = ShortTurn(m_vecCurRot.X, rot.X);
+		m_vecRotStep.Y = ShortTurn(m_vecCurRot.Y, rot.Y);
+		m_vecRotStep.Z = ShortTurn(m_vecCurRot.Z, rot.Z);
+	}
+	m_byteMoving = 1;
+}
+
+''' + m.group(0))
+
+sub1("/net/scriptrpc.cpp", r"void ScrSetObjectRotation\(RPCParameters\* rpcParams\)",
+     lambda m: r'''static int RPC_MoveObjectId = 99;
+static int RPC_StopObjectId = 122;
+
+void ScrMoveObject(RPCParameters* rpcParams)
+{
+	RakNet::BitStream bs((unsigned char*)rpcParams->input, (rpcParams->numberOfBitsOfData / 8) + 1, false);
+	uint16_t id;
+	VECTOR from, to, rot;
+	float speed;
+	bs.Read(id);
+	bs.Read((char*)&from, sizeof(VECTOR));
+	bs.Read((char*)&to, sizeof(VECTOR));
+	bs.Read(speed);
+	bs.Read((char*)&rot, sizeof(VECTOR));
+	CObject* pObject = pNetGame->GetObjectPool()->GetAt(id);
+	if (pObject) pObject->StartMove(from, to, speed, rot);
+}
+
+void ScrStopObject(RPCParameters* rpcParams)
+{
+	RakNet::BitStream bs((unsigned char*)rpcParams->input, (rpcParams->numberOfBitsOfData / 8) + 1, false);
+	uint16_t id;
+	bs.Read(id);
+	CObject* pObject = pNetGame->GetObjectPool()->GetAt(id);
+	if (pObject) pObject->m_byteMoving = 0;
+}
+
+''' + m.group(0))
+sub1("/net/scriptrpc.cpp", r"pRakClient->RegisterAsRemoteProcedureCall\(&RPC_ScrSetObjectRotation, ScrSetObjectRotation\);",
+     lambda m: m.group(0) + "\n\tpRakClient->RegisterAsRemoteProcedureCall(&RPC_MoveObjectId, ScrMoveObject);"
+                            "\n\tpRakClient->RegisterAsRemoteProcedureCall(&RPC_StopObjectId, ScrStopObject);")
+sub1("/net/scriptrpc.cpp", r"pRakClient->UnregisterAsRemoteProcedureCall\(&RPC_ScrSetObjectRotation\);",
+     lambda m: m.group(0) + "\n\tpRakClient->UnregisterAsRemoteProcedureCall(&RPC_MoveObjectId);"
+                            "\n\tpRakClient->UnregisterAsRemoteProcedureCall(&RPC_StopObjectId);")
+print("MoveObject / StopObject: OK")
+
+# ---------- 13) temporary lift test messages ----------
+edit("/net/scriptrpc.cpp", "	if (pObject) pObject->StartMove(from, to, speed, rot);\n",
+     "	static int shown = 0;\n"
+     "	if (shown < 20 && pChatWindow)\n"
+     "	{\n"
+     "		shown++;\n"
+     "		pChatWindow->AddDebugMessage(\"MoveObject %d %s z=%.1f speed=%.1f\", (int)id, pObject ? \"OK\" : \"MISSING\", to.Z, speed);\n"
+     "	}\n"
+     "	if (pObject) pObject->StartMove(from, to, speed, rot);\n")
+edit("/net/netgame.cpp", "Royal City Started..", "Royal City Started.. [lift test]")
+print("lift test messages: OK")
