@@ -390,3 +390,17 @@ for call in ("if(pVoice) pVoice->FullDisconnect();", "if(pVoice) pVoice->Disconn
     s = s.replace(call, "SvpDisconnect();\n\t" + call)
 wr(p, s)
 print("SampVoice mobile SDK: OK")
+
+# ---------- 11) Royal City name + nicknames with [ ] ----------
+for path, old, new in (("/net/netgame.cpp", "Brilliant Mobile Started..", "Royal City Started.."),
+                       ("/net/netrpc.cpp", "Brilliant Mobile", "Royal City")):
+    edit(path, old, new)
+# the settings reader treated [ ] inside a value as a new section
+edit("/vendor/ini/config.cpp", "switch(c) {",
+     "if (state == Value && (c == '[' || c == ']')) {\n"
+     "            for(;spaces > 0; spaces--) buf[position++] = ' ';\n"
+     "            buf[position++] = c;\n"
+     "            continue;\n"
+     "        }\n"
+     "        switch(c) {")
+print("Royal City name + [ ] nicknames: OK")
